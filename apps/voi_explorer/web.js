@@ -1,5 +1,6 @@
 const browserVOI = (() => {
-  const worker = new Worker('./web_worker.js');
+  const base = new URL('.', document.currentScript.src);
+  const worker = new Worker(new URL('web_worker.js', base));
   let id = 0;
   const pending = new Map();
   worker.onmessage = ({ data }) => {
@@ -14,7 +15,7 @@ const browserVOI = (() => {
   };
   return {
     async catalog() {
-      const response = await fetch('./site.json');
+      const response = await fetch(new URL('site.json', base));
       if (!response.ok) throw new Error(`could not load fight presets: HTTP ${response.status}`);
       return response.json();
     },

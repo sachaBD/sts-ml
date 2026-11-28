@@ -40,8 +40,14 @@ Use CPU ONNX exports with the same encoding and token layout as the WASM build.
 .venv/bin/python -m apps.voi_explorer.package_web \
     --out build/voi-wasm/site --wasm build/voi-wasm --ort "$ORT_WEB_DIST" \
     --pyodide "$PYODIDE_DIR" --starts "$STARTS_JSONL" --model "$MODEL_DIR"
-.venv/bin/python -m http.server 8010 --bind 127.0.0.1 --directory build/voi-wasm/site
+.venv/bin/python -m apps.voi_explorer.serve_web build/voi-wasm/site
 ```
 
 Use multiple `--model` arguments to make multiple checkpoints selectable. The output must be a new
 directory. Serve its contents over HTTP(S), not `file://`.
+
+The preview server sends gzip sidecars when the client accepts them and caches content-versioned assets
+for one year. The HTML revalidates on each visit. If deploying to a different static host, configure
+it to serve precompressed `.gz` sidecars and set `Cache-Control` on `assets-*` paths; the original files
+work without compression. Keep old asset directories available during a rollout if clients may still be
+using the previous page.

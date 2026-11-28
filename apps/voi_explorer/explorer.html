@@ -627,6 +627,9 @@ async function initBrowser() {
   populate([['scorer_mode', 'cold']]);
   $('settings').elements.namedItem('scorer_mode').querySelector('[value="learned"]').disabled = true;
   preset();
+  browserVOI.run({op:'preload', model:$('browser-model').value}).catch(error => {
+    if (!busy && !replay) $('status').textContent = `Preload failed: ${error.message}. Start fight to retry.`;
+  });
 }
 
 (async function init() {
