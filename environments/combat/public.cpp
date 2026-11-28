@@ -80,6 +80,9 @@ sts::BattleContext particle(const sts::BattleContext& observed, std::uint64_t se
         });
         java::Collections::shuffle(sampled.cards.drawPile.begin(), sampled.cards.drawPile.end(), java::Random(next()));
     }
+    // Each world fixes its own potion results (BattleContext::potionRolls); drawn last so the streams above
+    // are unchanged.
+    for (auto& rolls : sampled.potionRolls) rolls = sts::Random(next());
     Public::resampleDraw(sampled, observed, draw_seed);
     return sampled;
 }
