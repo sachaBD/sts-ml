@@ -3,10 +3,20 @@ from math import isfinite
 import subprocess
 from threading import Timer
 
-from agents.combat.search.voi_gym.model import Belief, adaptive_belief
+from agents.combat.search.voi_gym.scorer import DEFAULT_SCORER
+from agents.combat.search.voi_gym.table import Belief, adaptive_belief
 from apps.voi_combat.benchmark import exchange
 
 from .record_combat import action_labels, record_decision
+
+
+def parse_thinking_override(raw):
+    if raw is None or raw == '':
+        return None
+    val = float(raw)
+    if not (isfinite(val) and 0 <= val <= .5):
+        raise ValueError('Invalid thinking override')
+    return val
 
 
 def settings(data):
@@ -17,18 +27,24 @@ def settings(data):
     prior_scale = float(data['prior_scale'])
     cap = float(data['initial_sd_cap'])
     mode = data['uncertainty']
-    if not (isfinite(price) and price >= 0 and 0 <= budget <= 64 and 1 <= shortlist <= 40
+    scorer_mode = data.get('scorer_mode', 'learned')
+    thinking_override = parse_thinking_override(data.get('thinking_override'))
+    if not (isfinite(price) and price >= 0 and 0 <= budget <= 256 and 1 <= shortlist <= 40
             and 0 < probe_sd <= 1 and 0 <= prior_scale <= 1 and 0 <= cap <= .5
-            and mode in ('fixed', 'adaptive')):
+            and mode in ('fixed', 'adaptive') and scorer_mode in ('learned', 'cold')):
         raise ValueError('Invalid replay settings')
     return dict(price=price, budget=budget, shortlist=shortlist, probe_sd=probe_sd,
-                prior_scale=prior_scale, initial_sd_cap=cap, uncertainty=mode)
+                prior_scale=prior_scale, initial_sd_cap=cap, uncertainty=mode,
+                scorer_mode=scorer_mode, thinking_override=thinking_override)
 
 
 def search(proc, root, config):
     options = dict(config)
     factory = adaptive_belief if options.pop('uncertainty') == 'adaptive' else Belief
-    return record_decision(proc, root, belief_factory=factory, **options)[:2]
+    scorer_mode = options.pop('scorer_mode', 'learned')
+    sts_scorer = options.pop('scorer', DEFAULT_SCORER)
+    scorer = sts_scorer if scorer_mode == 'learned' and sts_scorer is not None else DEFAULT_SCORER
+    return record_decision(proc, root, belief_factory=factory, scorer=scorer, **options)[:2]
 
 
 def restore_prefix(proc, start, prefix):
@@ -43,10 +59,10 @@ def restore_prefix(proc, start, prefix):
             raise ValueError('Recording does not match the live model or fight start')
         for previous, frame in zip(frames, frames[1:]):
             obs = frame['observation']
-            result = exchange(proc, {'pair': [b['action'] for b in obs['branches']]})
-            if (result['difference'] != obs['observation'] or
+            result = exchange(proc, obs['command'])
+            if (abs(result['value'] - obs['observation']) > 1e-12 or
                     result['requests'] != frame['state']['q_calls'] - previous['state']['q_calls']):
-                raise ValueError('Recorded probe does not match the live model')
+                raise ValueError('Recorded step does not match the live model')
         root = exchange(proc, {'play': labels.index(frames[-1]['state']['move'])})
     return root
 
@@ -71,7 +87,8 @@ def play_branch(proc, start, decisions, origin, history, config, operation):
     played = []
     while operation != 'rerun':
         played.append(replay['frames'][-1]['state']['move'])
-        history.append(config)
+        saved = {k: v for k, v in config.items() if k != 'scorer'}
+        history.append(saved)
         root = exchange(proc, {'play': move})
         if 'win' in root:
             return dict(native=True, live=True, history=history, terminal=root, played=played, **replay)
@@ -90,6 +107,5 @@ def bridge_process(command):
             yield proc
         finally:
             timer.cancel()
-            # The bridge normally waits for the next probe or move at this point.
             if proc.poll() is None:
                 proc.terminate()

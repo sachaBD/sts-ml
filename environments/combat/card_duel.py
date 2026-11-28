@@ -15,6 +15,7 @@ class World:
     intent: str
     shock: int
     matchup: tuple[int, ...]
+    followup: tuple[tuple[int, ...], ...] = ((0, 0), (0, 0), (0, 0))
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,8 @@ def S(s, action):
         return replace(s, phase='Respond', opener=action, intent=s.world.intent)
     if s.phase == 'Respond':
         return replace(s, phase='Resolve', response=action)
-    score = margin(s.opener, s.intent, s.response) + s.world.shock + s.world.matchup[OPEN.index(s.opener)]
+    i, j = OPEN.index(s.opener), RESPOND.index(s.response)
+    score = margin(s.opener, s.intent, s.response) + s.world.shock + s.world.matchup[i] + s.world.followup[i][j]
     return State(s.attack_probability, phase='Terminal' if abs(score) >= 12 else 'Next turn', score=score)
 
 
@@ -59,8 +61,9 @@ class Duel:
         rng = np.random.default_rng(seed)
         self.root = State(float(rng.uniform(.25, .75)))
         self.matchup = tuple(map(int, rng.integers(-3, 4, len(OPEN))))
+        self.followup = tuple(tuple(map(int, row)) for row in rng.integers(-3, 4, (len(OPEN), len(RESPOND))))
         self.random = rng
 
     def sample(self):
         intent = 'attack' if self.random.random() < self.root.attack_probability else 'brace'
-        return replace(self.root, world=World(intent, int(self.random.choice(SHOCKS)), self.matchup))
+        return replace(self.root, world=World(intent, int(self.random.choice(SHOCKS)), self.matchup, self.followup))

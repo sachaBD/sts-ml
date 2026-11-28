@@ -3,39 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Measurement VOI</title>
+<title>Search Tree + Kalman Decision Table</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f7f9;--panel:#fff;--ink:#19212c;--muted:#555f70;--line:#d9dfe6;--active:#d9f1e6;--trace:#285dad}
-@media(prefers-color-scheme:dark){:root{--bg:#15181e;--panel:#1e232b;--ink:#edf0f4;--muted:#b4bfce;--line:#3b4656;--active:#213f36;--trace:#a8caff}}
+:root{color-scheme:light dark;--bg:#f6f7f9;--panel:#fff;--ink:#19212c;--muted:#555f70;--line:#d9dfe6;--active:#d9f1e6;--trace:#285dad;--tag:#eef2f7}
+@media(prefers-color-scheme:dark){:root{--bg:#15181e;--panel:#1e232b;--ink:#edf0f4;--muted:#b4bfce;--line:#3b4656;--active:#213f36;--trace:#a8caff;--tag:#28313d}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1500px;margin:auto;padding:16px;display:grid;gap:12px}header,form,nav,.stats{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+main{max-width:1520px;margin:auto;padding:16px;display:grid;gap:12px}header,form,nav,.stats{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
 header{justify-content:space-between}[hidden]{display:none!important}.picker{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.excluded{margin-top:8px;color:var(--muted)}h1,h2{margin:0;font-size:17px}h2{font-size:14px}label{display:inline-flex;align-items:center;gap:5px}
-input,select,button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 8px}input[type=number]{width:90px}input[type=range]{padding:0;width: min(190px,40vw);accent-color:var(--trace)}button:enabled{cursor:pointer}button:disabled{opacity:.5}
-.panel,nav,.stats{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}.stats{min-height:42px;color:var(--muted)}.stats b{color:var(--ink)}.combat-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}.combat-line+.combat-line{margin-top:5px}.combat-label{color:var(--muted);min-width:56px}.card-name,.enemy-state{border:1px solid var(--line);border-radius:5px;padding:1px 6px}#status:not(:empty){padding:4px;color:var(--trace)}
-.grid{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:12px;align-items:start}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;border-bottom:1px solid var(--line);padding:4px 6px}th:nth-child(2),td:nth-child(2){text-align:left}th{font-size:12px;color:var(--muted)}tr:last-child td{border-bottom:0}.selected,.plan{background:var(--active);font-weight:650}.unaffordable{color:var(--muted)}.scouted{box-shadow:inset 3px 0 var(--trace)}
-ul{list-style:none;margin:0;padding:0}li ul{margin-left:11px;padding-left:12px;border-left:1px solid var(--line)}li ul>li>.node::before{content:'';position:absolute;left:-13px;width:12px;border-top:1px solid var(--line);top:50%}
-.node{display:flex;justify-content:space-between;gap:8px;padding:3px 6px;position:relative;border-radius:3px}.delta,.observation{color:var(--trace)}.tree-label,.move{display:grid;grid-template-columns:minmax(65px,1fr) minmax(65px,.6fr) minmax(160px,1.5fr);gap:6px;text-align:right}.tree-label{font-size:12px;color:var(--muted);padding:3px 6px 3px 30px}.move>b{text-align:left}.root-values{display:flex;gap:12px;flex-wrap:wrap}.rollout{font-size:12px;color:var(--muted)}
+input,select,button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 8px}input[type=number]{width:84px}input[type=range]{padding:0;width:min(190px,40vw);accent-color:var(--trace)}button:enabled{cursor:pointer}button:disabled{opacity:.5}
+.panel,nav,.stats{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}.stats{min-height:42px;color:var(--muted)}.stats b{color:var(--ink)}.combat-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}.combat-line+.combat-line{margin-top:5px}.combat-label{color:var(--muted);min-width:56px}.card-name,.enemy-state,.badge{border:1px solid var(--line);border-radius:5px;padding:1px 6px}.badge{background:var(--tag);font-size:11px;color:var(--muted);margin-right:5px}#status:not(:empty){padding:4px;color:var(--trace)}
+.algo-summary{font-size:13px;color:var(--muted)}.algo-summary summary{cursor:pointer;font-weight:600;color:var(--ink)}.algo-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 16px;margin-top:8px}.algo-cols b{color:var(--ink)}
+.grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:12px;align-items:start}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;border-bottom:1px solid var(--line);padding:4px 6px}th:nth-child(2),td:nth-child(2){text-align:left}th{font-size:12px;color:var(--muted)}tr:last-child td{border-bottom:0}.selected,.plan{background:var(--active);font-weight:650}.unaffordable{color:var(--muted)}.scouted{box-shadow:inset 3px 0 var(--trace)}
+ul{list-style:none;margin:0;padding:0}li ul{margin-left:12px;padding-left:12px;border-left:1px solid var(--line)}li ul>li>.node::before{content:'';position:absolute;left:-13px;width:12px;border-top:1px solid var(--line);top:50%}
+.node{display:flex;justify-content:space-between;gap:8px;padding:3px 6px;position:relative;border-radius:3px}.delta,.observation{color:var(--trace)}.tree-label,.move{display:grid;grid-template-columns:minmax(80px,1.1fr) minmax(60px,.5fr) minmax(160px,1.3fr);gap:6px;text-align:right}.tree-label{font-size:12px;color:var(--muted);padding:3px 6px 3px 30px}.move>b{text-align:left}.root-values{display:flex;gap:12px;flex-wrap:wrap}.subnode{font-size:13px}.subtag{font-size:11px;color:var(--muted)}
 .formula{border:0;background:none;padding:0;text-decoration:underline dotted;text-underline-offset:3px}.formula:hover,.formula:focus-visible{color:var(--trace)}
-#equations{position:fixed;inset:auto 0 0;width:min(850px,100%);max-width:none;max-height:55vh;margin:0 auto;border:1px solid var(--line);border-radius:10px 10px 0 0;background:var(--panel);color:var(--ink);padding:12px 18px;box-shadow:0 -6px 28px #0004}#equations header{position:sticky;top:0;background:var(--panel)}#math{display:grid;gap:10px;margin-top:8px}.math-step{margin:0}.math-step pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 0;color:var(--trace)}.math-symbol{font:inherit;color:inherit;border:0;background:none;padding:0;text-decoration:underline dotted;text-underline-offset:3px}.math-symbol:hover,.math-symbol:focus-visible{background:var(--active)}#symbol-help{font-size:13px;color:var(--muted);margin:4px 0 0}
-@media(max-width:940px){.grid{grid-template-columns:1fr}}
+#equations{position:fixed;inset:auto 0 0;width:min(880px,100%);max-width:none;max-height:62vh;overflow-y:auto;margin:0 auto;border:1px solid var(--line);border-radius:10px 10px 0 0;background:var(--panel);color:var(--ink);padding:12px 18px;box-shadow:0 -6px 28px #0004}#equations header{position:sticky;top:0;background:var(--panel);padding-bottom:4px}#math{display:grid;gap:10px;margin-top:8px}.math-step{margin:0}.math-step pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 0;color:var(--trace)}
+@media(max-width:960px){.grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <main>
 <header>
-  <h1>Measurement VOI <button type="button" id="help" aria-label="How to read this replay">?</button></h1>
+  <h1>Search Tree + Kalman Decision Table <button type="button" id="help" aria-label="Algorithm equations and guide">Algorithm &amp; Equations ?</button></h1>
 </header>
+
+<details class="panel algo-summary">
+  <summary>Algorithm overview — memoized `SearchTree` DAG (`tree.py`) + `DecisionTable` (`table.py`) + CPU `RowScorer` (`scorer.py`)</summary>
+  <div class="algo-cols">
+    <div><b>1. Memoized Search DAG (`tree.py`)</b><br>Every node stores full un-renormalized `π_full`, `excluded_mass`, `value v`, signed `thinking[8,24,64,160]`, `innovation`, and `spent`. Deterministic vs. stochastic backup is governed strictly by `edge.chance`, and upper envelopes memoize per DAG node ID.</div>
+    <div><b>2. Stationary Prior &amp; `Chance` Shrinkage</b><br>One stationary immediate prior SD (`s₀·max(0.25, 2√(v(1−v)))`, terminals exact `0`) with bounded depth variance (`spawn_bounded_child`). `Chance` edges shrink `n` sampled particles via `((c−n)/c)·prior + (1/c)·∑Q(W_i)` (`c = 8`).</div>
+    <div><b>3. Telescopic CPU `RowScorer` (`scorer.py`)</b><br>Each row is recomputed after every eval against `Score(STOP) == 0`: `Score(e) = (VOI₁ − λ) + r_imm(φ_imm) + 1[B > 1]·r_cont(φ_cont)`, separating 1-step calibration (`r_imm`) from multi-step continuation (`r_cont`, identically `0` at `B = 1`).</div>
+    <div><b>4. Full-Tree Context &amp; Stop Rule</b><br>`φ_cont` combines memoized `VOI_stress`, distinct-ancestor `ThinkingHead` horizon windows (`root`, `parent`, `interior`), full/excluded policy mass, and rival-row `best_other_VOI₁`. Explore while `max Score(e) > 0` and `B ≥ 1`; else play `argmax Q_root`.</div>
+  </div>
+</details>
+
 <section class="panel" aria-labelledby="parameter-title">
   <h2 id="parameter-title">Parameters</h2>
   <form id="settings">
     <label id="gym-seed">Seed <input name="seed" type="number" min="0" max="4294967295" step="1" value="4" required></label>
-    <label>Pair budget <input name="budget" type="number" min="0" max="64" step="1" value="4" required></label>
-    <label>Policy shortlist <input name="shortlist" type="number" min="1" max="40" step="1" value="4" required></label>
-    <label>Price / pair <input name="price" type="number" min="0" step="any" value="0.001" required></label>
-    <label>Prior scale <input name="prior_scale" type="number" min="0" max="1" step="any" value="0.03" required></label>
-    <label>Initial SD cap <input name="initial_sd_cap" type="number" min="0" max="0.5" step="any" value="0.06" required></label>
-    <label>Probe noise SD <input name="probe_sd" type="number" min="0.000001" max="1" step="any" value="0.08" required></label>
-    <label>Uncertainty <select name="uncertainty"><option value="fixed">Fixed 1×</option><option value="adaptive">Adaptive 1× / 3×</option></select></label>
+    <label title="Maximum frontier expansions per decision">Step budget <input name="budget" type="number" min="0" max="256" step="1" value="12" required></label>
+    <label title="Top-K actions by policy prior kept at each node">Shortlist <input name="shortlist" type="number" min="1" max="40" step="1" value="4" required></label>
+    <label title="Cost per search step in value units (native values are model estimates, not measured win-rate gains)">Price / step (λ) <input name="price" type="number" min="0" step="any" value="0.0005" required></label>
+    <label title="Logit-to-value scale β in adv = β(ℓ − ℓ_top)">Prior scale <input name="prior_scale" type="number" min="0" max="1" step="any" value="0.03" required></label>
+    <label title="Bernoulli prior SD at v = 50%: σ_bern = 2·cap·√(v(1−v))">Bernoulli SD @50% <input name="initial_sd_cap" type="number" min="0" max="0.5" step="any" value="0.06" required></label>
+    <label title="World / step observation noise scale σ_noise">Noise SD <input name="probe_sd" type="number" min="0.000001" max="1" step="any" value="0.08" required></label>
+    <label title="Root ThinkingHead: blank uses the state/network forecast; 0 suppresses the root forecast">Thinking gain <input name="thinking_override" type="number" min="0" max="0.5" step="any" placeholder="auto"></label>
+    <label title="Fixed 1× Gaussian or 1×/3× scale mixture that inflates uncertainty after surprising residuals">Uncertainty <select name="uncertainty"><option value="fixed">Fixed 1×</option><option value="adaptive">Adaptive 1× / 3×</option></select></label>
+    <label title="Learned standardized Ridge residual scorer (r_imm + r_cont) or cold analytical VOI₁ − λ">Row scorer <select name="scorer_mode"><option value="learned">Learned (Ridge)</option><option value="cold">Cold (VOI₁ − λ)</option></select></label>
     <button type="submit" id="run">Run</button>
     <button type="button" id="play-action" hidden>Play next action</button>
     <button type="button" id="play-turn" hidden>Play to next turn</button>
@@ -43,9 +57,17 @@ ul{list-style:none;margin:0;padding:0}li ul{margin-left:11px;padding-left:12px;b
   <div id="recorded-parameters" class="picker" hidden></div>
 </section>
 <section class="picker" aria-label="Replay source">
-  <label>Fight <select id="fight"><option value="">Gym</option></select></label>
-  <label id="native-picker" hidden>Turn / decision <select id="decision"></select></label>
+  <label>Fight <select id="fight"><option value="">Gym (Duel)</option></select></label>
+  <span id="native-picker" hidden>
+    <button id="prev-decision" type="button">← Previous decision</button>
+    <label>Turn / decision <select id="decision"></select></label>
+    <button id="next-decision" type="button">Next decision →</button>
+  </span>
 </section>
+<details class="panel" id="starting-deck" hidden>
+  <summary id="deck-title">Starting deck</summary>
+  <p class="combat-line" id="deck-cards"></p>
+</details>
 <section id="combat-state" class="panel" aria-label="Combat state" hidden></section>
 <nav aria-label="Replay">
   <button type="button" id="back" disabled>← Back</button>
@@ -55,20 +77,21 @@ ul{list-style:none;margin:0;padding:0}li ul{margin-left:11px;padding-left:12px;b
   <b id="commit"></b>
   <span id="branch-status"></span>
   <b id="calls"></b>
+  <span id="grade-summary"></span>
   <span id="status" role="status"></span>
 </nav>
 <section class="stats" id="observation" aria-label="Observation"></section>
 <div class="grid">
-  <section class="panel scroll" aria-labelledby="measurements">
-    <h2 id="measurements">Measurements</h2>
-    <table>
-      <thead><tr><th>#</th><th>Measurement</th><th>Predicted ± SD (pp)</th><th>Gain (pp)</th><th>Net (pp)</th><th>Budget</th></tr></thead>
+  <section class="panel scroll" id="table-panel" aria-labelledby="measurements">
+    <h2 id="measurements">Decision Table (frontier steps, cost = 1)</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>#</th><th>Frontier step</th><th>Predicted ± SD</th><th>VOI₁ (pp)</th><th>Residual (pp)</th><th>Score (pp)</th><th>Budget</th></tr></thead>
       <tbody id="candidates"></tbody>
-    </table>
+    </table></div>
   </section>
   <section class="panel scroll" aria-labelledby="decision-tree">
-    <h2 id="decision-tree">Decision tree</h2>
-    <div class="tree-label"><span></span><span>Policy prior</span><span>Estimated value ± SD</span></div>
+    <h2 id="decision-tree">Search Tree (`Choice` / `Chance` / `Leaf`)</h2>
+    <div class="tree-label"><span></span><span>Policy π</span><span>Backed-up Q ± SD</span></div>
     <ul id="tree"></ul>
     <details class="excluded" id="excluded" hidden><summary></summary><ul></ul></details>
   </section>
@@ -78,137 +101,71 @@ ul{list-style:none;margin:0;padding:0}li ul{margin-left:11px;padding-left:12px;b
   <header><h2 id="equation-title"></h2><form method="dialog"><button>Close</button></form></header>
   <p id="explanation"></p>
   <div id="math"></div>
-  <p id="symbol-help" role="status" hidden></p>
 </dialog>
 <script>
 const $ = id => document.getElementById(id);
 const pct = x => `${(100*x).toFixed(2)}%`;
-const pp = (x, digits = 4) => (100*x).toFixed(digits);
+const pp = (x, digits = 3) => (100*x).toFixed(digits);
 const delta = (x, prev) => prev == null || pp(x-prev, 2) === '0.00' || pp(x-prev, 2) === '-0.00'
   ? '' : `${x > prev ? '+' : ''}${pp(x-prev, 2)}`;
 const escape = text => String(text).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
-const measurement = row => `${escape(row.left)} vs ${escape(row.right)}`;
-let replay, index = 0, equations = [];
-const f = x => Number(x.toPrecision(5));
+const f = x => Number(Number(x).toPrecision(5));
 const vector = xs => `[${xs.map(f).join(', ')}]`;
-const weighted = (weights, values) => weights.map((w, i) => `${f(w)} × ${f(values[i])}`).join(' + ');
-function formula(text, title, lines) {
-  const id = equations.push({title, lines})-1;
-  return `<button type="button" class="formula" data-formula="${id}" aria-label="${escape(title)}: ${escape(text)}">${escape(text)}</button>`;
-}
-const explanations = {
-  'Expected gain (pp)': 'Gain is how much better you expect your final choice to be, averaged over possible results, before paying for the probe. It is not the expected score of either rollout.',
-  'Net gain (pp)': 'The agent buys the affordable probe with the largest positive net gain. The price is per pair, not per Q or S call. If nothing beats zero, it stops and plays the move with the highest estimated value.',
-  'Predictive mean ± SD': 'Before running the pair, the agent predicts the difference between the two endpoint scores. This SD combines uncertainty about the moves with noise from sampling a world. It is not an error bar on the sample shown next to it.',
-  'Paired observation': 'Both rollouts start in the same sampled world. Subtracting their endpoint scores helps cancel what the world did to both moves. The result is one noisy comparison, not a new estimate of either move on its own.',
-  'Uncertainty scale weight': 'The belief model mixes two possibilities: ordinary noise (1×) and wider noise (3×). A result farther from the prediction tends to put more weight on the wider scale. The weights describe the model’s uncertainty, not the odds that a move wins.',
-  'Rollout endpoint value': 'This is the score of one path in one sampled world. At the next turn, Q estimates its value; a terminal path gets its outcome directly. The two endpoint values are subtracted before either is used to update the belief.',
-  'Change in value': 'This is how much the latest probe moved the estimate, not how much the move improved in the game.'
-};
-const symbols = {
-  C: 'Base covariance matrix for move values. Diagonal entries are variances; off-diagonal entries show how estimates move together.',
-  h: 'Coefficients for this probe: +1 for the first move, −1 for the second, 0 for other moves. hᵀ is the same coefficients written as a row.',
-  μ: 'Current estimated value of each move. μᵢ is the estimate for move i; μ′ is the updated estimate.',
-  'σ₀': 'Predicted standard deviation of the paired result in the 1× regime, before applying any scale multiplier.',
-  R: 'Base variance of the probe noise, separate from uncertainty about the move values.',
-  'sⱼ': 'Standard-deviation multiplier for regime j: 1× or 3×.',
-  w: 'Probability weight for each uncertainty regime. A prime (′) marks the updated weight.',
-  g: 'Expected improvement from this probe at one uncertainty scale, before cost.',
-  Z: 'A possible standardized surprise drawn from a standard normal distribution (mean 0, SD 1).',
-  z: 'The observed surprise: actual minus predicted, divided by the base predictive SD.',
-  y: 'Observed paired result: first endpoint value minus second endpoint value.',
-  i: 'Index of a candidate move.',
-  j: 'Index of an uncertainty regime.',
-  E: 'Average over possible probe results under the stated uncertainty regime.',
-  N: 'Normal distribution. N(0,1) has mean 0 and variance 1.',
-  Q: 'Deterministic toy evaluator. It returns a value v and policy priors p for a state s.',
-  s: 'The game state being evaluated.',
-  p: 'Policy prior: the evaluator’s starting preference for a move.',
-  v: 'Value returned by Q for the state.',
-  β: 'Prior scale. Controls how much a policy-prior gap changes the initial move value.',
-  V: 'Score assigned to this rollout endpoint.'
-};
-const symbolPattern = /(?<![\p{L}\p{N}_])(?:σ₀²?|sⱼ²?|p_leader|[μCwhgspβ]′?[ᵢⱼᵀ]*|[RZzyijENQvV])(?![\p{L}\p{N}_])/gu;
-function mathLine(text) {
-  const line = document.createElement('pre');
-  let end = 0;
-  for (const {0: token, index: start} of text.matchAll(symbolPattern)) {
-    const key = token.startsWith('σ₀') ? 'σ₀' : token.startsWith('sⱼ') ? 'sⱼ' : token[0];
-    if (!symbols[key]) continue;
-    line.append(text.slice(end, start));
-    const symbol = document.createElement('button');
-    symbol.type = 'button';
-    symbol.className = 'math-symbol';
-    symbol.textContent = token;
-    const definition = key === 'Q' && replay?.native
-      ? 'The native combat network returns a value and action logits; the policy prior is their softmax.' : symbols[key];
-    symbol.title = definition;
-    symbol.setAttribute('aria-label', `${token}: ${definition}`);
-    const define = () => {
-      $('symbol-help').textContent = `${token} — ${definition}`;
-      $('symbol-help').hidden = false;
-    };
-    symbol.onfocus = symbol.onclick = define;
-    line.append(symbol);
-    end = start + token.length;
-  }
-  line.append(text.slice(end));
-  return line;
+let replay, index = 0, equations = [];
+
+function formula(text, title, description, lines) {
+  const id = equations.push({title, description, lines})-1;
+  return `<button type="button" class="formula" data-formula="${id}">${escape(text)}</button>`;
 }
 function explain(title, description, steps) {
   $('equation-title').textContent = title;
   $('explanation').textContent = description;
-  $('symbol-help').hidden = true;
   $('math').replaceChildren(...steps.map(([caption, text]) => {
     const step = document.createElement('div');
     step.className = 'math-step';
-    step.append(caption, mathLine(text));
+    const pre = document.createElement('pre');
+    pre.textContent = text;
+    step.append(caption, pre);
     return step;
   }));
   $('equations').scrollTop = 0;
   if (!$('equations').open) $('equations').show();
 }
-$('help').onclick = () => explain('How to read the replay',
-  'The agent is deciding what to play and whether another comparison is worth buying. At step 0, it has only the opening estimate from Q. Follow the highlighted table row, advance one step, then compare the sample with the prediction and watch the tree values change. The highlighted move is what the agent would play if it stopped now. Click any underlined number to see where it came from.', []);
+$('help').onclick = () => explain(
+  'SearchTree DAG + DecisionTable + Telescopic CPU RowScorer — Exact Equations',
+  'Memoized SearchTree (tree.py), stationary Kalman Belief (table.py), and pure-NumPy RowScorer (scorer.py) apply identically to Duel Gym and Slay the Spire combat.',
+  [
+    ['1. Stationary Node Priors, Un-Renormalized Policy & Bellman Conservation',
+      'π_full = softmax(logits_full);   excluded_mass = 1 − ∑_{a ∈ shortlist} π_full[a]\n' +
+      'adv_a = β (ℓ_a − ℓ_top) ≤ 0   ⇒   max_a (μ_parent + adv_a) = μ_parent  (no depth-inflation bias)\n' +
+      'σ_imm(v) = s_0 · max(0.25, 2√(v(1 − v)))   (stationary epistemic floor near v ∈ {0,1}; terminals exact 0)'],
+    ['2. Memoized DAG Envelopes & Chance Shrinkage (chance_outcomes, c = 8)',
+      '• Deterministic edges (!edge.chance) propagate exact child Choice hulls; DAG node hulls memoize per node.id\n' +
+      '• Stochastic Chance edges shrink n sampled particles: Q_Chance(n) = ((c − n)/c) · μ_prior + (1/c) · ∑_{i=1..n} Q(W_i)  (100% children average at n = c = 8)\n' +
+      '• VOI₁ = E_Z[max_r Q_r(Z)] − max_r E_Z[Q_r(Z)],   VOI_stress = root_voi(2.5 · shift),   P(flip) = P(argmax_r Q_r(Z) ≠ r*)'],
+    ['3. Telescopic Counterfactual Row Scorer (scorer.py, Score(STOP) ≡ 0)',
+      'Score(e | T, B, λ) = (VOI₁(e) − λ) + r_imm(φ_imm(e, T)) + 1[B > 1] · r_cont(φ_cont(e, T, B, λ))\n' +
+      '• y_imm(e)        = (grade(a_after_1) − grade(a_stop)) − VOI₁(e)             [B = 1 immediate calibration]\n' +
+      '• y_cont(e, B, λ) = (grade(a_final)   − grade(a_after_1)) − λ · (N_evals − 1) [B > 1 continuation; identically 0 at B = 1]'],
+    ['Label contract',
+      'Force the first row, then let a fixed immediate-only scorer choose any frontier row or STOP for up to B−1 extra evals.\n' +
+      'Duel grades only the opener, using the same public greedy-Q response after every opener. Native labels use terminal outcomes or successor NN values, not fight win rates.'],
+    ['4. Recomputed Tree Features & Stopping Rule',
+      '• φ_cont combines VOI_stress, distinct-ancestor ThinkingHead horizon windows Δg_u(s_u, B−1) across (root, parent, interior), full/excluded policy mass, and rival best_other_VOI₁\n' +
+      '• Continue while B ≥ 1 and max_e Score(e) > 0; else commit argmax_r Q_root(r).']
+  ]
+);
 document.querySelector('main').addEventListener('click', event => {
   const key = event.target.dataset.formula;
   if (key == null) return;
-  const {title, lines} = equations[Number(key)];
-  const description = explanations[title] ?? (title.endsWith('belief SD')
-    ? 'This is uncertainty about the move’s underlying value, not how much a single rollout might vary. A probe reduces uncertainty in the comparison it measures.'
-    : index === 0
-      ? 'The root evaluation anchors the leader at its value. Other moves start below it according to their policy-prior gap.'
-      : 'The agent starts from the previous estimate, then moves it according to how far the paired result was from its prediction and how much the comparison tells it about this move.');
+  const {title, description, lines} = equations[Number(key)];
   explain(title, description, lines);
 });
 $('equations').addEventListener('keydown', event => {
   if (event.key === 'Escape') $('equations').close();
 });
 
-function priorMath(state, action) {
-  const leader = state.actions[0];
-  const initial = action == null ? state.actions : [action];
-  return ['Initialize move values from the root value and policy-prior gap. The prior scale is a heuristic, not a measured value gap.',
-    `μᵢ = Q(s).v + β × ln(pᵢ / p_leader)\n` + initial.map(a =>
-      `${a}: ${pct(state.root_value)} + [100 × ${f(state.prior_scale)} × ln(${f(state.prior[a])} / ${f(state.prior[leader])})] pp ≈ ${pct(state.root_q[a])}`
-    ).join('\n')];
-}
-
-function probeMath(row, state) {
-  return [
-    ['Define what the probe compares.', `h = +1 for ${row.left}, −1 for ${row.right}, 0 otherwise`],
-    ['Subtract the second move’s estimate from the first.',
-      `Predicted = hᵀ μ = ${f(state.root_q[row.left])} − ${f(state.root_q[row.right])} = ${f(row.predicted)}`],
-    ['Combine uncertainty in that difference with probe noise. Only the first term shrinks as the paired estimate gets more precise.',
-      `σ₀² = hᵀ C h + R = ${f(Math.max(0, row.base_sd ** 2 - row.noise_var))} + ${f(row.noise_var)};  σ₀ = ${f(row.base_sd)}`],
-    ...(state.scales.length > 1 ? [['Account for both uncertainty regimes.',
-      `Predictive SD = σ₀ √Σⱼ wⱼ sⱼ² = ${f(row.predictive_sd)}`]] : []),
-    ['Find how much a one-base-SD surprise would move each estimate.',
-      `C h / σ₀ = ${vector(row.shift)}  (${state.actions.join(', ')})`]
-  ];
-}
-
-const humanName = key => key.toLowerCase().split('_').map(word => word.charAt(0).toUpperCase()+word.slice(1)).join(' ');
+const humanName = key => key.toLowerCase().split('_').map(w => w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
 function combatState(combat) {
   const panel = $('combat-state');
   panel.hidden = !combat;
@@ -224,10 +181,47 @@ function combatState(combat) {
   panel.innerHTML = `
     <div class="combat-line"><span class="combat-label">Player</span><b>${player.hp}/${player.max_hp} HP</b>
       <span>Energy ${player.energy}</span><span>Block ${player.block}</span>
-      ${statuses.map(status => `<span>${escape(status)}</span>`).join('')}</div>
+      ${statuses.map(s => `<span>${escape(s)}</span>`).join('')}</div>
     <div class="combat-line"><span class="combat-label">Hand</span>
       ${hand.length ? hand.map(c => `<span class="card-name">${escape(c.name)}${c.upgraded ? '+' : ''}</span>`).join('') : '—'}</div>
     <div class="combat-line"><span class="combat-label">Enemies</span>${enemies.join('')}</div>`;
+}
+
+function nodeMathLines(node) {
+  const think = (node.thinking ?? []).length
+    ? `[${node.thinking.map(g => `${g >= 0 ? '+' : ''}${pp(g, 2)}`).join(', ')}] pp`
+    : 'none';
+  return [
+    ['Stored node evaluation', `value v = ${pct(node.value)},  stationary σ_imm = ${pct(node.prior_sd ?? 0)},  excluded mass = ${pct(node.excluded_mass ?? 0)},  subtree spent = ${node.spent ?? 0} steps`],
+    ['ThinkingHead [8, 24, 64, 160]', think],
+    ['Shortlisted actions (full π, backed-up Q ± leaf SD)',
+      node.edges.map(e => `${e.label}: π = ${pct(e.prior ?? 0)},  Q = ${pct(e.q)} (leaf μ = ${pct(e.leaf_mean ?? e.q)}, SD = ${pct(e.sd)})`).join('\n')]
+  ];
+}
+
+function renderSubtree(node, rootTurn) {
+  return node.edges.map(edge => {
+    const childHtml = edge.children.map(child => {
+      const turnTag = child.turn !== rootTurn ? ` · T${child.turn+1}` : '';
+      const worldTag = child.world >= 0 && edge.chance ? `W${child.world+1}${turnTag}: ` : (turnTag ? `T${child.turn+1}: ` : '');
+      const sub = renderSubtree(child, rootTurn);
+      const header = formula(
+        `${worldTag}v=${pct(child.value)} · σ=${pct(child.prior_sd ?? 0)}${child.spent ? ` · spent=${child.spent}` : ''}${child.shared ? ' · (transposed DAG node)' : ''}`,
+        `Interior Choice node (depth ${child.depth})`,
+        'Evaluated state stored in SearchTree with its own (prior π, value v, thinking, spent).',
+        nodeMathLines(child)
+      );
+      return (sub || child.shared) ? `<li><div class="node subnode"><span class="subtag">${header}</span></div>${sub ? `<ul>${sub}</ul>` : ''}</li>` : '';
+    }).join('');
+    const flags = [
+      edge.prior != null ? `π ${pct(edge.prior)}` : '',
+      edge.chance ? `${edge.worlds}/${edge.max_worlds ?? 8}w` : '',
+      edge.terminal ? 'end' : ''
+    ].filter(Boolean).join(' · ');
+    return `<li><div class="node subnode ${edge.best ? 'scouted' : ''}">
+      <span><b>${escape(edge.label)}</b>${flags ? ` <span class="subtag">(${escape(flags)})</span>` : ''}</span>
+      <span>${pct(edge.q)} ± ${pct(edge.sd)}</span></div>${childHtml ? `<ul>${childHtml}</ul>` : ''}</li>`;
+  }).join('');
 }
 
 function render() {
@@ -239,201 +233,222 @@ function render() {
   if (replay.native) {
     const initial = frames[0].state;
     const parameters = [
-      ['Policy shortlist', state.shortlist], ['Pair budget', state.budget], ['Price / pair', `${pp(state.price, 2)} pp`],
-      ['Prior scale', state.prior_scale], ['Initial SD cap', pct(state.initial_sd_cap)], ['Probe noise SD', pct(state.probe_sd)],
-      ['Uncertainty', initial.scales.map((scale, i) => `${scale}× (${pct(initial.weights[i])})`).join(' / ')]
+      ['Shortlist', state.shortlist], ['Step budget', state.budget], ['Price / step (λ)', `${pp(state.price, 3)} pp`],
+      ['Prior scale', state.prior_scale], ['Bernoulli SD @50%', pct(state.initial_sd_cap)], ['Noise SD', pct(state.probe_sd)],
+      ['Uncertainty', initial.scales.map((s, i) => `${s}× (${pct(initial.weights[i])})`).join(' / ')],
+      ['Row scorer', state.has_learned_scorer ? 'Learned (Ridge)' : 'Cold (VOI₁ − λ)']
     ];
-    $('recorded-parameters').innerHTML = `<b>${replay.live ? 'Live branch' : 'Recorded'}</b>` + parameters.map(([label, value]) =>
-      `<span>${label}: <b>${escape(value)}</b></span>`).join('');
+    $('recorded-parameters').innerHTML = `<b>${replay.live ? 'Live branch' : 'Recorded'}</b>` + parameters.map(([l, v]) =>
+      `<span>${l}: <b>${escape(v)}</b></span>`).join('');
   }
   const prev = frames[index-1]?.state;
-  const observed = frames[index-1]?.rows.find(row => row.id === observation?.id);
-  const z = observation ? (observation.observation - observed.predicted) / observed.base_sd : null;
+  const observed = frames[index-1]?.rows.find(r => r.id === observation?.id);
+  const z = (observation && observed && observed.base_sd > 0) ? (observation.observation - observed.predicted) / observed.base_sd : 0;
   const adaptive = state.scales.length > 1;
-  const scaleVariance = weighted(state.weights, state.scales.map(s => s*s));
+
   $('position').max = frames.length-1;
   $('position').value = index;
   $('position').disabled = frames.length === 1;
   $('back').disabled = index === 0;
   $('next').disabled = selected === null;
-  $('step').textContent = `Step ${index} / ${frames.length-1} · Pairs ${state.spent} / ${state.budget}`;
-  const reason = state.spent >= state.budget ? 'Budget exhausted' : 'No positive net gain';
-  $('commit').textContent = selected === null ?
-    `${replay.native && (!replay.live || replay.terminal) ? 'Played' : 'Play'}: ${state.move} · ${reason}` : '';
+  $('step').textContent = `Step ${index} / ${frames.length-1} · Spent ${state.spent} / ${state.budget}`;
+
+  const stopReason = state.spent >= state.budget
+    ? 'Budget exhausted'
+    : (!rows.length && state.actions.length <= 1)
+      ? 'Single legal move'
+      : 'Max Score ≤ 0 (STOP)';
+  $('commit').textContent = selected === null
+    ? `${replay.native && (!replay.live || replay.terminal) ? 'Played' : 'Play'}: ${state.move} · ${stopReason}`
+    : '';
   $('branch-status').textContent = replay.terminal ? `Fight ended · ${replay.terminal.win ? 'Win' : replay.terminal.capped ? 'Limit' : 'Loss'}` :
     replay.played?.length ? `Played: ${replay.played.join(' → ')}` : '';
-  $('calls').textContent = replay.native ? `NN evals: ${state.q_calls} · Rollout actions: ${state.s_calls}` :
+  $('calls').textContent = replay.native ? `NN evals: ${state.q_calls} · Sim actions: ${state.s_calls}` :
     `Q calls: ${state.q_calls} · S calls: ${state.s_calls}`;
-  const excluded = replay.excluded ?? Object.keys(state.prior).filter(action => !state.actions.includes(action));
+  $('grade-summary').textContent = (!replay.native && replay.grade && selected === null)
+    ? `Opener payoff (fixed response) — Prior: ${pct(replay.grade.no_search)} · Search: ${pct(replay.grade.search)} · Best opener: ${pct(replay.grade.oracle)}` : '';
+
+  const excluded = replay.excluded ?? Object.keys(state.prior).filter(a => !state.actions.includes(a));
   $('excluded').hidden = !excluded.length;
   $('excluded').querySelector('summary').textContent = `Outside shortlist (${excluded.length}) · top ${state.shortlist} by policy`;
   $('excluded').querySelector('ul').innerHTML = excluded.map(a => `<li>${escape(a)}</li>`).join('');
-  $('observation').innerHTML = (observation ? `
-    <span class="observation"><b>Observed</b> ${measurement(observed)}</span>
-    <span>Predicted ${formula(`${pp(observed.predicted, 2)} ± ${pp(observed.predictive_sd, 2)} pp`, 'Predictive mean ± SD', probeMath(observed, prev))}</span>
-    <span>Sample ${formula(`${pp(observation.observation, 2)} pp`, 'Paired observation', [
-      ['Subtract the endpoint values from the two rollouts.',
-        `y = value(first move) − value(second move)\n  = ${f(observation.branches[0].value)} − ${f(observation.branches[1].value)} = ${f(observation.observation)}`],
-      ['Express the surprise in base standard deviations.', `z = (y − hᵀ μ) / σ₀ = ${f(z)}`]])}</span>` : '<span><b>Prior</b></span>') +
-    (adaptive ? state.scales : []).map((scale, j) => `<span>${scale}× ${formula(pct(state.weights[j]), 'Uncertainty scale weight', prev ? [
-      ['Reweight each regime by how likely it made the observed surprise.',
-        `w′ⱼ ∝ (wⱼ / sⱼ) exp(−½(z / sⱼ)²); normalize so Σⱼ w′ⱼ = 1\nz = ${f(z)}; scales = ${vector(state.scales)}\nw = ${vector(prev.weights)} → w′ = ${vector(state.weights)}`]
-    ] : [['Start with these two scales and weights.', `Scales = ${vector(state.scales)}; w = ${vector(state.weights)}`]])}</span>`).join('');
 
-  $('candidates').innerHTML = [...rows, {id:null, gain:0, net:0, affordable:true}]
-    .map((row, i) => {
-      const chosen = row.id === selected;
-      const prediction = row.id ? formula(`${pp(row.predicted, 2)} ± ${pp(row.predictive_sd, 2)}`,
-        'Predictive mean ± SD', probeMath(row, state)) : '—';
-      const gain = formula(pp(row.gain), 'Expected gain (pp)', row.id ? [
-        ...(prev ? [] : [priorMath(state)]),
-        ['Start from the current move estimates. Without the probe, pick the highest.',
-          `μ = ${vector(state.actions.map(a => state.root_q[a]))}  (${state.actions.join(', ')})`],
-        ['For each possible result, update the estimates and pick the best move. Average their updated values, then subtract the best estimate you have now.',
-          adaptive ? `gⱼ = E[maxᵢ(μᵢ + (C h / σ₀)ᵢ sⱼ Z)] − maxᵢ μᵢ,   Z ~ N(0,1)` :
-            `Gain = E[maxᵢ(μᵢ + (C h / σ₀)ᵢ Z)] − maxᵢ μᵢ,   Z ~ N(0,1)\n     = ${f(row.gain)} (${pp(row.gain)} pp)`],
-        ...(adaptive ? [['Average the gains from the 1× and 3× regimes using their current weights.',
-          `Gain = Σⱼ wⱼ gⱼ = ${weighted(state.weights, row.gains)} = ${f(row.gain)} (${pp(row.gain)} pp)`]] : []),
-        ...probeMath(row, state)
-      ] : [['Stopping buys no information.', 'Gain(stop) = 0']]);
-      const net = formula(pp(row.net), 'Net gain (pp)', row.id ? [
-        ['Subtract the price of buying this pair.',
-          `Net = gain − price × cost\n    = ${f(row.gain)} − ${f(state.price)} × ${row.cost} = ${f(row.net)} (${pp(row.net)} pp)`]
-      ] : [['Stopping costs nothing.', 'Net(stop) = 0']]);
-      return `<tr class="${chosen ? 'selected' : ''} ${row.id === observed?.id ? 'scouted' : ''} ${row.affordable ? '' : 'unaffordable'}">
-        <td>${i < rows.length ? i+1 : '—'}</td>
-        <td>${chosen ? '▶ ' : ''}${row.id ? measurement(row) : 'Stop / Play'}</td>
-        <td>${prediction}</td><td>${gain}</td><td>${net}</td><td>${row.affordable ? 'OK' : 'Over'}</td>
-      </tr>`;
-    }).join('');
+  const topMove = state.actions[0], secondMove = state.actions[1];
+  const openingGap = secondMove != null ? state.root_q[topMove] - state.root_q[secondMove] : 0;
+  const thinkingList = state.thinking ?? [];
+  const v0 = state.root_value;
+  const bern0 = 2 * state.initial_sd_cap * Math.sqrt(Math.max(0, v0 * (1 - v0)));
 
-  const group = (head, children) => `<li>${head}${children ? `<ul>${children}</ul>` : ''}</li>`;
-  const moves = state.actions.map((action, i) => {
-    const value = state.root_q[action];
-    const paths = frames.slice(1, index+1).map(({observation: obs}, j) => {
-      const branch = obs.branches.find(b => b.move === action);
-      if (!branch) return '';
-      const path = replay.native ? [...branch.path.map(hop => hop.action + (hop.forced ? ' (forced)' : '')), branch.end] :
-        [branch.path[0].action, branch.path[0].state, ...branch.path.slice(1).map(hop => hop.action), branch.path.at(-1).state];
-      const detail = replay.native ? [
-        ['Read this rollout’s endpoint.', `${branch.end}: V = ${f(branch.value)}`],
-        ['Count uncached network evaluations and simulated actions.', `NN evals = ${branch.requests}\nRollout actions = ${branch.path.length}`]
-      ] : [
-        ['Read the final score of this rollout.', `score = ${branch.score}`],
-        branch.path.at(-1).state === 'Terminal' ? ['Use the terminal outcome directly.', `V = 1[score ≥ 12] = ${f(branch.value)}`] :
-          ['Use the toy evaluator’s value at the next turn.', `V = Q(s).v = 1 / (1 + exp(−score / 7)) = ${f(branch.value)}`]
-      ];
-      return group(`<div class="node rollout ${j+1 === index ? 'scouted' : ''}">
-        <span>#${j+1} · ${escape(path.join(' → '))}</span><span>${formula(pct(branch.value), 'Rollout endpoint value', detail)}</span></div>`);
-    }).join('');
-    const change = delta(value, prev?.root_q[action]);
-    const mean = formula(pct(value), `${action}: estimated value`, observed ? [
-      ['Apply the surprise in proportion to how much this probe tells us about the move.',
-        `μ′ᵢ = μᵢ + (C h / σ₀)ᵢ z\n    = ${f(prev.root_q[action])} + (${f(observed.shift[i])}) × (${f(z)}) = ${f(value)}`],
-      ...probeMath(observed, prev)
-    ] : [priorMath(state, action)]);
-    const sd = formula(pct(state.sd[action]), `${action}: belief SD`, [
-      prev ? ['Remove the base variance resolved by the latest probe.',
-        `C′ᵢᵢ = Cᵢᵢ − ((C h / σ₀)ᵢ)² = ${f(prev.covariance[i][i])} − (${f(observed.shift[i])})²`] :
-        ['Set the initial base variance from the root value.', `Initial Cᵢᵢ = min(${state.initial_sd_cap}, v, 1 − v)²; v = ${f(state.root_value)}`],
-      adaptive ? ['Weight the variance by the two regimes, then take its square root.',
-        `SDᵢ = √(Cᵢᵢ × Σⱼ wⱼ sⱼ²)\n    = √(${f(state.covariance[i][i])} × (${scaleVariance})) = ${f(state.sd[action])}`] :
-        ['Take the square root of the move’s variance.', `SDᵢ = √Cᵢᵢ = √${f(state.covariance[i][i])} = ${f(state.sd[action])}`]
-    ]);
-    return group(`<div class="node move ${action === state.move ? 'plan' : ''}"><b>${escape(action)}</b>
-      <span>${pct(state.prior[action])}</span>
-      <span>${mean} ± ${sd} ${change ? `<span class="delta">(${formula(`${change} pp`, 'Change in value', [
-        ['Subtract the previous estimate from the new one.', `Δ = 100 × (μ′ − μ) = 100 × (${f(value)} − ${f(prev.root_q[action])})`]])})</span>` : ''}</span></div>`, paths);
+  const openingHtml = `
+    <span><b>Opening prior</b> ${escape(topMove)} ${formula(pct(state.root_q[topMove]), 'Opening prior & Bellman conservation',
+      'Root action priors anchor the policy leader at V(s) (adv_a = β(ℓ_a − ℓ_top) ≤ 0) so Choice(max) expansion conserves node value across depths.', [
+      ['Root V(s) = ' + pct(v0), state.actions.map(a => `${a}: π = ${pct(state.prior[a])},  μ₀ = ${pct(state.root_q[a])}`).join('\n')]
+    ])}</span>
+    ${secondMove != null ? `<span>Top-2 gap <b>${pp(openingGap, 2)} pp</b></span>` : ''}
+    <span>Prior SD ${formula(pct(state.prior_sd), 'Stationary immediate prior SD',
+      'Uses s₀ · max(0.25, 2√(v(1−v))) so nonterminal extreme-value states keep a clean epistemic floor while terminals stay exact 0.', [
+      ['Stationary SD & excluded policy mass', `v = ${pct(v0)};  σ_bern = ${pct(bern0)};  σ_imm = ${pct(state.prior_sd)};  excluded shortlist mass = ${pct(state.excluded_mass ?? 0)}`]
+    ])}</span>`;
+
+  const thinkingHtml = thinkingList.length ? `
+    <span>Thinking [8..160] <b>[${thinkingList.map(g => `${g >= 0 ? '+' : ''}${pp(g, 2)}`).join(', ')}] pp</b></span>` : '';
+
+  const scaleHtml = adaptive ? state.scales.map((s, j) => `<span>${s}× ${formula(pct(state.weights[j]),
+    'Scale-mixture regime weight',
+    'Large standardized innovations z shift posterior weight toward the 3× scale, inflating remaining uncertainty so surprising upsets get verified.', [
+    ['Regime weights', prev
+      ? `z = ${f(z)};  scales = ${vector(state.scales)};  w = ${vector(prev.weights)} → w′ = ${vector(state.weights)}`
+      : `scales = ${vector(state.scales)};  w = ${vector(state.weights)}`]
+  ])}</span>`).join('') : '';
+
+  const obsTag = observed?.kind === 'sample' ? 'sample' : `d=${observation?.depth ?? 1}`;
+  const obsExtra = observation ? [
+    observation.terminal ? 'terminal' : '',
+    replay.native && observation.requests != null ? (observation.requests ? `${observation.requests} NN eval` : 'cached') : ''
+  ].filter(Boolean).join(' · ') : '';
+
+  $('observation').innerHTML = (observation && observed ? `
+    <span class="observation"><b>${observed.kind === 'sample' ? 'Sampled' : 'Expanded'}</b> <span class="badge">${escape(obsTag)}</span>${escape(observation.label)}${obsExtra ? ` <span class="subtag">(${escape(obsExtra)})</span>` : ''}</span>
+    <span>Predicted ${pct(observed.predicted)} ± ${pp(observed.predictive_sd, 2)} pp</span>
+    <span>Observed ${formula(pct(observation.observation), 'Confidence-weighted Kalman update',
+      'Evaluated child value updates the leaf (and shared particle offset b_w when stochastic). The ThinkingHead is a scoring feature, not a source of prior variance.', [
+      ['Kalman innovation', `y = ${f(observation.observation)},  predicted = ${f(observed.predicted)},  base SD σ₀ = ${f(observed.base_sd)},  z = ${f(z)}`],
+      ['Root shift per 1-SD surprise', `C h / σ₀ (root) = ${vector(observed.shift)}  (${state.actions.join(', ')})`]
+    ])}</span>` : openingHtml) + thinkingHtml + scaleHtml;
+
+  $('candidates').innerHTML = [...rows, {id:null, voi_1:0, r_imm:0, r_cont:0, net_1:0, score:0, affordable:true}].map((row, i) => {
+    const chosen = row.id === selected;
+    const kindBadge = row.kind === 'sample' ? 'sample' : `d=${row.depth}`;
+    const rImm = row.r_imm ?? 0, rCont = row.r_cont ?? 0, resid = rImm + rCont;
+    const scoreVal = row.score ?? row.net ?? 0;
+    const contLead = row.id && Math.abs(rCont) > 1e-6 && (row.voi_1 - state.price <= 0) && scoreVal > 0;
+    const label = row.id
+      ? `<span class="badge">${escape(kindBadge)}</span>${escape(row.label)}${contLead ? ' <span class="badge">cont</span>' : ''}`
+      : 'STOP / Play best move';
+    const pred = row.id ? formula(`${pct(row.predicted)} ± ${pp(row.predictive_sd, 2)} pp`, 'Kalman predictive distribution',
+      row.kind === 'sample'
+        ? 'Predicts next particle outcome on this Chance edge from shrunk mean + empirical world scatter.'
+        : 'Predicts evaluation of this unexpanded leaf.', [
+      ['Predictive mean & SD', `mean = ${f(row.predicted)} (${pct(row.predicted)}),  base SD = ${f(row.base_sd)},  predictive SD = ${f(row.predictive_sd)},  noise var R = ${f(row.noise_var)}`],
+      ['Root shift per 1-SD surprise', `C h / σ₀ (root) = ${vector(row.shift)}  (${state.actions.join(', ')})`]
+    ]) : '—';
+    const voiCol = row.id ? formula(pp(row.voi_1 ?? row.gain ?? 0, 3), 'Memoized DAG Envelope Sensitivity',
+      '1-step Gaussian root VOI, flip probability, and 2.5× stress sensitivity propagated bottom-up through the memoized DAG.', [
+      ['DAG Envelope Metrics', `VOI₁ (1-step)        = ${pp(row.voi_1 ?? 0, 3)} pp\nVOI_stress (2.5× SD) = ${pp(row.voi_stress ?? 0, 3)} pp\nP(root flip | 1-step)= ${pct(row.flip_prob_1 ?? 0)}`]
+    ]) : '0.000';
+    const residCol = row.id ? formula(`${resid >= 0 ? '+' : ''}${pp(resid, 3)}`, 'Learned CPU Residual (r_imm + r_cont)',
+      'Standardized Ridge calibration residual (r_imm) plus multi-step continuation value (r_cont, identically 0 when remaining budget B = 1).', [
+      ['Telescopic Residual Breakdown', `r_imm  (1-step calibration) = ${rImm >= 0 ? '+' : ''}${pp(rImm, 3)} pp\nr_cont (B > 1 continuation) = ${rCont >= 0 ? '+' : ''}${pp(rCont, 3)} pp\nTotal residual              = ${resid >= 0 ? '+' : ''}${pp(resid, 3)} pp`]
+    ]) : '0.000';
+    const scoreCol = row.id ? formula(pp(scoreVal, 3), 'Total Row Score vs STOP == 0',
+      'Buy the highest-scoring affordable row if its score is positive; otherwise STOP.', [
+      ['Score(e) = (VOI₁ − λ) + r_imm + r_cont',
+        `VOI₁ − λ = ${pp(row.voi_1 ?? 0, 3)} − ${pp(state.price, 3)} = ${pp(row.net_1 ?? ((row.voi_1 ?? 0) - state.price), 3)} pp\n` +
+        `+ r_imm  = ${rImm >= 0 ? '+' : ''}${pp(rImm, 3)} pp\n` +
+        `+ r_cont = ${rCont >= 0 ? '+' : ''}${pp(rCont, 3)} pp\n` +
+        `= Score  = ${pp(scoreVal, 3)} pp   (vs STOP = 0.000 pp)`]
+    ]) : '0.000';
+    return `<tr class="${chosen ? 'selected' : ''} ${row.id === observed?.id ? 'scouted' : ''} ${row.affordable ? '' : 'unaffordable'}">
+      <td>${i < rows.length ? i+1 : '—'}</td>
+      <td>${chosen ? '▶ ' : ''}${label}</td>
+      <td>${pred}</td><td>${voiCol}</td><td>${residCol}</td><td>${scoreCol}</td><td>${row.affordable ? 'OK' : 'Over'}</td>
+    </tr>`;
   }).join('');
-  $('tree').innerHTML = group(`<div class="node"><b>${replay.native ? `Turn ${replay.turn+1} · Action ${replay.step+1}` : 'Open'}</b><span class="root-values">
-    <span>Q value: <b>${pct(state.root_value)}</b></span>
-    <span>Prior scale: <b>${state.prior_scale}</b></span>
-    <span>Initial SD cap: <b>${pct(state.initial_sd_cap)}</b></span></span></div>`, moves);
+
+  const rootNode = state.tree;
+  const moves = rootNode.edges.map(edge => {
+    const prevQ = prev?.root_q[edge.label];
+    const change = delta(edge.q, prevQ);
+    const childHtml = edge.children.map(child => {
+      const turnTag = child.turn !== rootNode.turn ? ` · T${child.turn+1}` : '';
+      const worldTag = child.world >= 0 && edge.chance ? `W${child.world+1}${turnTag}: ` : (turnTag ? `T${child.turn+1}: ` : '');
+      const sub = renderSubtree(child, rootNode.turn);
+      const header = formula(
+        `${worldTag}v=${pct(child.value)} · σ=${pct(child.prior_sd ?? 0)}${child.spent ? ` · spent=${child.spent}` : ''}${child.shared ? ' · (transposed DAG node)' : ''}`,
+        `Interior Choice node (depth ${child.depth})`,
+        'Evaluated state stored in SearchTree with its own (prior π, value v, thinking, spent).',
+        nodeMathLines(child)
+      );
+      return (sub || child.shared) ? `<li><div class="node subnode"><span class="subtag">${header}</span></div>${sub ? `<ul>${sub}</ul>` : ''}</li>` : '';
+    }).join('');
+    const cMax = edge.max_worlds ?? 8;
+    const flags = [edge.chance ? `${edge.worlds}/${cMax}w` : '', edge.terminal ? 'end' : ''].filter(Boolean).join(' · ');
+    const shrinkLine = edge.chance && edge.worlds < cMax
+      ? `\nChance shrinkage (c=${cMax}): ${cMax - edge.worlds}/${cMax} prior (${pct(edge.leaf_mean)}) + ${edge.worlds}/${cMax} children`
+      : (edge.chance ? `\nChance full sample (n=${edge.worlds}/${cMax}): 100% children average` : '');
+    const qBtn = formula(`${pct(edge.q)} ± ${pct(edge.sd)}`, `${edge.label}: backed-up Q & leaf SD`,
+      'Backed-up value propagates Choice(max) and pseudo-count shrunk Chance(c=8) bottom-up through this root move’s subtree.', [
+      ['Subtree backup', `Backed-up Q = ${pct(edge.q)},  root leaf μ = ${pct(edge.leaf_mean ?? edge.q)},  leaf SD = ${pct(edge.sd)}` +
+        shrinkLine + (change ? `\nStep change ΔQ = ${change} pp` : '')]
+    ]);
+    return `<li><div class="node move ${edge.label === state.move ? 'plan' : ''}">
+      <b>${escape(edge.label)}${flags ? ` <span class="subtag">(${escape(flags)})</span>` : ''}</b>
+      <span>${pct(state.prior[edge.label])}</span>
+      <span>${qBtn}${change ? ` <span class="delta">(${change} pp)</span>` : ''}</span>
+    </div>${childHtml ? `<ul>${childHtml}</ul>` : ''}</li>`;
+  }).join('');
+  const rootHeaderBtn = formula(
+    pct(state.root_value),
+    'Root Choice node',
+    'Root evaluation stored in SearchTree.',
+    nodeMathLines(rootNode)
+  );
+  $('tree').innerHTML = `<li><div class="node"><b>${replay.native ? `Turn ${replay.turn+1} · Action ${replay.step+1}` : 'Root Choice'}</b>
+    <span class="root-values"><span>Root V: <b>${rootHeaderBtn}</b></span>
+    <span>Prior SD: <b>${pct(state.prior_sd)}</b></span>
+    <span>Spent: <b>${rootNode.spent ?? state.spent}</b></span></span></div><ul>${moves}</ul></li>`;
+}
+
+function syncUrl() {
+  if (!replay) return;
+  const params = new URLSearchParams();
+  if (selectedFight()) {
+    params.set('fight', $('fight').value);
+    params.set('decision', $('decision').value);
+    if (replay.live) {
+      params.set('live', '1');
+      for (const [k, v] of settings()) {
+        if (k !== 'seed' && v !== '') params.set(k, v);
+      }
+      if (replay.history?.length) params.set('history', JSON.stringify(replay.history));
+    }
+  } else {
+    params.set('gym', '1');
+    for (const [k, v] of settings()) {
+      if (v !== '') params.set(k, v);
+    }
+  }
+  if (index > 0) params.set('step', String(index));
+  const qs = params.toString();
+  history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
 }
 
 function move(to) {
   if (!replay) return;
   index = Math.max(0, Math.min(to, replay.frames.length-1));
   render();
+  syncUrl();
 }
 $('back').onclick = () => move(index-1);
 $('next').onclick = () => move(index+1);
 $('position').oninput = event => move(Number(event.target.value));
 window.addEventListener('keydown', event => {
-  if (event.target.matches('input, button') || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.target.matches('input, button, select') || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key === 'ArrowLeft') move(index-1);
   if (event.key === 'ArrowRight') move(index+1);
 });
+
 let fights = [], request = 0, busy = false, loadedOrigin = null;
 const settings = () => new URLSearchParams(new FormData($('settings')));
 let gymSettings = settings();
 const selectedFight = () => $('fight').value === '' ? null : fights[Number($('fight').value)];
 function populate(params) {
-  for (const [key, value] of params) $('settings').elements.namedItem(key).value = value;
-}
-function updateControls() {
-  const fight = selectedFight();
-  const native = Boolean(fight);
-  const live = Boolean(fight?.live);
-  const ready = loadedOrigin === JSON.stringify(origin()) && replay?.native && !replay.terminal;
-  $('settings').hidden = native && !live;
-  $('gym-seed').hidden = native;
-  $('native-picker').hidden = !native;
-  $('recorded-parameters').hidden = !replay?.native || !native;
-  $('run').textContent = native ? 'Rerun decision' : 'Run';
-  $('run').disabled = busy || (native && !ready);
-  for (const key of ['play-action', 'play-turn']) {
-    $(key).hidden = !live;
-    $(key).disabled = busy || !ready;
+  for (const [k, v] of params) {
+    const el = $('settings').elements.namedItem(k);
+    if (el) el.value = v ?? '';
   }
 }
-async function load(url, options, key = null) {
-  const id = ++request;
-  busy = true;
-  updateControls();
-  $('status').textContent = 'Loading…';
-  try {
-    const response = await fetch(url, options);
-    const data = await response.json();
-    if (id !== request) return;
-    if (!response.ok) throw Error(data.error);
-    replay = data;
-    loadedOrigin = key;
-    if (data.native) {
-      const state = data.frames[0].state;
-      const keys = ['shortlist', 'budget', 'price', 'prior_scale', 'initial_sd_cap', 'probe_sd'];
-      populate([...keys.map(key => [key, state[key]]), ['uncertainty', state.scales.length > 1 ? 'adaptive' : 'fixed']]);
-    }
-    move(data.terminal ? data.frames.length-1 : 0);
-    $('status').textContent = '';
-  } catch (error) {
-    if (id === request) $('status').textContent = error.message;
-  } finally {
-    if (id === request) { busy = false; updateControls(); }
-  }
-}
-const loadGym = () => load('/api/replay?' + settings());
-const origin = () => ({fight:$('fight').value, decision:$('decision').value});
-const loadDecision = () => {
-  loadedOrigin = null;
-  load('/api/replay?' + new URLSearchParams(origin()), undefined, JSON.stringify(origin()));
-};
-function runLive(operation) {
-  if (!$('settings').reportValidity()) return;
-  load('/api/live', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({...origin(), operation, history:replay.history ?? [], settings:Object.fromEntries(settings())})
-  }, JSON.stringify(origin()));
-}
-$('settings').onsubmit = event => {
-  event.preventDefault();
-  if (selectedFight()) runLive('rerun');
-  else { gymSettings = settings(); loadGym(); }
-};
-$('play-action').onclick = () => runLive('action');
-$('play-turn').onclick = () => runLive('turn');
-$('fight').onchange = () => {
-  if (!selectedFight()) { populate(gymSettings); loadGym(); return; }
+function buildDecisionOptions() {
   const choices = fights[Number($('fight').value)].decisions;
   const select = $('decision');
   select.replaceChildren();
@@ -445,19 +460,140 @@ $('fight').onchange = () => {
       group.label = `Turn ${turn+1}`;
       select.append(group);
     }
-    group.append(new Option(`T${turn+1} · Action ${d.step+1} · ${d.probes} probes`, i));
+    group.append(new Option(`T${turn+1} · Action ${d.step+1} · ${d.probes} steps`, i));
   }
-  select.value = Math.max(0, choices.findIndex(d => d.probes > 0));
+  select.value = String(Math.max(0, choices.findIndex(d => d.probes > 0)));
+}
+function updateControls() {
+  const fight = selectedFight();
+  const native = Boolean(fight);
+  const live = Boolean(fight?.live);
+  const ready = loadedOrigin === JSON.stringify(origin()) && replay?.native && !replay.terminal;
+  $('settings').hidden = native && !live;
+  $('gym-seed').hidden = native;
+  $('gym-seed').querySelector('input').disabled = native;
+  $('native-picker').hidden = !native;
+  const decision = Number($('decision').value);
+  $('prev-decision').disabled = busy || !native || decision <= 0;
+  $('next-decision').disabled = busy || !native || decision >= fight.decisions.length - 1;
+  const deck = fight?.deck ?? [];
+  $('starting-deck').hidden = deck.length === 0;
+  $('deck-title').textContent = `Starting deck · ${deck.length} cards`;
+  $('deck-cards').innerHTML = deck.map(card => `<span class="card-name">${escape(card)}</span>`).join('');
+  $('recorded-parameters').hidden = !replay?.native || !native;
+  $('run').textContent = native ? 'Rerun decision' : 'Run';
+  $('run').disabled = busy || (native && !ready);
+  for (const key of ['play-action', 'play-turn']) {
+    $(key).hidden = !live;
+    $(key).disabled = busy || !ready;
+  }
+}
+async function load(url, options, {key = null, initialStep = null, skipPopulate = false} = {}) {
+  const id = ++request;
+  busy = true;
+  updateControls();
+  $('status').textContent = 'Loading…';
+  try {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (id !== request) return;
+    if (!response.ok) throw Error(data.error);
+    replay = data;
+    loadedOrigin = key;
+    if (data.native && !skipPopulate) {
+      const state = data.frames[0].state;
+      populate([
+        ['shortlist', state.shortlist], ['budget', state.budget], ['price', state.price],
+        ['prior_scale', state.prior_scale], ['initial_sd_cap', state.initial_sd_cap],
+        ['probe_sd', state.probe_sd], ['thinking_override', state.thinking_override ?? ''],
+        ['uncertainty', state.scales.length > 1 ? 'adaptive' : 'fixed'],
+        ['scorer_mode', state.has_learned_scorer ? 'learned' : 'cold']
+      ]);
+    }
+    const targetStep = initialStep != null ? initialStep : (data.terminal ? data.frames.length-1 : 0);
+    move(targetStep);
+    $('status').textContent = '';
+  } catch (error) {
+    if (id === request) $('status').textContent = error.message;
+  } finally {
+    if (id === request) { busy = false; updateControls(); }
+  }
+}
+const loadGym = (initialStep = null) => load('/api/replay?' + settings(), undefined, {initialStep});
+const origin = () => ({fight:$('fight').value, decision:$('decision').value});
+const loadDecision = (initialStep = null, skipPopulate = false) => {
+  loadedOrigin = null;
+  return load('/api/replay?' + new URLSearchParams(origin()), undefined,
+    {key: JSON.stringify(origin()), initialStep, skipPopulate});
+};
+function runLive(operation, historyOverride = null, initialStep = null) {
+  if (!$('settings').reportValidity()) return;
+  return load('/api/live', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      ...origin(), operation,
+      history: historyOverride ?? replay?.history ?? [],
+      settings: Object.fromEntries(settings())
+    })
+  }, {key: JSON.stringify(origin()), initialStep});
+}
+$('settings').onsubmit = event => {
+  event.preventDefault();
+  if (selectedFight()) runLive('rerun');
+  else { gymSettings = settings(); loadGym(); }
+};
+$('play-action').onclick = () => runLive('action');
+$('play-turn').onclick = () => runLive('turn');
+$('fight').onchange = () => {
+  if (!selectedFight()) { populate(gymSettings); loadGym(); return; }
+  buildDecisionOptions();
   loadDecision();
 };
-$('decision').onchange = loadDecision;
-fetch('/api/fights').then(response => response.json()).then(data => {
-  fights = data;
-  for (const [i, fight] of fights.entries()) {
-    if (fight.decisions.length) $('fight').add(new Option(`${fight.name} · ${i+1}`, i));
+$('decision').onchange = () => loadDecision();
+for (const [id, delta] of [['prev-decision', -1], ['next-decision', 1]]) {
+  $(id).onclick = () => {
+    $('decision').value = String(Number($('decision').value) + delta);
+    loadDecision();
+  };
+}
+
+(async function init() {
+  const initial = new URLSearchParams(location.search);
+  const paramKeys = ['seed', 'budget', 'shortlist', 'price', 'prior_scale',
+                     'initial_sd_cap', 'probe_sd', 'thinking_override', 'uncertainty', 'scorer_mode'];
+  populate(paramKeys.filter(k => initial.has(k)).map(k => [k, initial.get(k)]));
+  gymSettings = settings();
+  const wantStep = initial.has('step') ? Number(initial.get('step')) : null;
+
+  try {
+    fights = await fetch('/api/fights').then(r => r.json());
+    for (const [i, fight] of fights.entries()) {
+      if (!fight.decisions.length) continue;
+      const outcome = fight.capped ? 'Limit' : fight.win ? 'Win' : 'Loss';
+      $('fight').append(new Option(`${fight.name} · Deck ${i+1} · ${outcome}`, i));
+    }
+  } catch {
+    $('fight').title = 'Fight recordings unavailable';
   }
-}).catch(() => { $('fight').title = 'Fight recordings unavailable'; });
-loadGym();
+
+  const defaultFight = fights.findIndex(f => f.decisions.some(d => d.probes > 0));
+  const wantFight = initial.get('fight') ?? (!initial.has('gym') && !initial.has('seed') && defaultFight >= 0 ? String(defaultFight) : null);
+  if (wantFight != null && fights[Number(wantFight)]) {
+    $('fight').value = wantFight;
+    buildDecisionOptions();
+    if (initial.has('decision')) $('decision').value = initial.get('decision');
+    updateControls();
+    if (initial.get('live') === '1' && selectedFight()?.live) {
+      let savedHistory = [];
+      try { savedHistory = JSON.parse(initial.get('history') || '[]'); } catch {}
+      await runLive('rerun', savedHistory, wantStep);
+    } else {
+      await loadDecision(wantStep);
+    }
+  } else {
+    await loadGym(wantStep);
+  }
+})();
 </script>
 </body>
 </html>
