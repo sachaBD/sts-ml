@@ -21,6 +21,7 @@ add_custom_command(OUTPUT "${LAYOUT}"
     COMMAND "${STSRL_PYTHON}" "${ROOT}/agents/combat/nn/layout.py" "${LAYOUT}"
     DEPENDS "${ROOT}/agents/combat/nn/layout.py" "${ROOT}/agents/combat/nn/layout.toml")
 add_executable(gumbel bridge.cpp "${LAYOUT}"
+    ${ROOT}/infra/inference/web/predict.cpp
     ${ROOT}/apps/combat_inspector/inspection.cpp
     ${ROOT}/agents/combat/player/decision.cpp
     ${ROOT}/agents/combat/player/targets.cpp
