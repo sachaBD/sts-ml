@@ -5,7 +5,7 @@
 #include <string>
 
 namespace stsrl::combat {
-inline constexpr std::uint32_t state_codec_version = 5;
+inline constexpr std::uint32_t state_codec_version = 6;
 // Only bytes produced by this simulator build are supported.
 // Appends the state's bytes to `out`.
 void pack(const sts::BattleContext&, std::string& out);
