@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -9,38 +10,30 @@ from .scorer import (
     extract_row_features, fit_ridge_head, thinking_window_gain,
 )
 from .table import Belief, DecisionTable, Measurement, node_priors, prior_action_sd
-from .tree import (
-    Chance, Choice, DEFAULT_MAX_WORLDS, Leaf, chance_outcomes,
-    envelope_gain, envelope_mean, node_envelope, policies, root_flip_probability,
-)
+from .tree import envelope_at, root_flip_probability
 
 
 class VoiTests(unittest.TestCase):
-    def test_can_adapt_only_after_intent_is_observed(self):
-        def pick(i):
-            return Choice({'Strike': Leaf(i), 'Defend': Leaf(1 - i)})
-        after = Chance({'hit': (.5, pick(0)), 'rest': (.5, pick(1))})
-        before = Choice({a: Chance({i: (p, c.actions[a]) for i, (p, c) in after.outcomes.items()})
-                         for a in pick(0).actions})
-        def best(node):
-            return max(w @ [0., 1.] for _, w in policies(node, 2))
-        self.assertEqual(best(after), 1.)
-        self.assertEqual(best(before), .5)
+    def test_live_envelopes_match_contingent_policy_enumeration(self):
+        table = DecisionTable({'value': .5, 'logits': [1., 0.], 'actions': ['EndTurn', 'Wait']},
+                              max_worlds=2)
+        for kind in ('expand', 'sample'):
+            step = next(s for s in table.tree.frontier() if s.kind == kind and s.action_idx == 0)
+            table.observe_step(step, value=.5, chance=True, actions=['Strike', 'Defend'], logits=[1., 0.])
 
-    def test_node_envelope_matches_policy_enumeration(self):
-        tree = Choice({
-            'Bash': Chance({
-                'attack': (.6, Choice({'Strike': Leaf(0), 'Defend': Leaf(1)})),
-                'brace': (.4, Choice({'Strike': Leaf(2), 'Defend': Leaf(3)})),
-            }),
-            'Carnage': Leaf(4),
-        })
-        rng = np.random.default_rng(7)
-        means = rng.uniform(.2, .8, 5)
-        shifts = rng.normal(0., .1, 5)
-        reaches = np.stack([r for _, r in policies(tree, 5)])
-        expected_policies = float(np.max(reaches @ means) + envelope_gain(reaches @ means, reaches @ shifts))
-        self.assertAlmostEqual(envelope_mean(node_envelope(tree, means, shifts)), expected_policies, places=11)
+        means = table.belief.mean.copy()
+        shifts = np.zeros_like(means)
+        world_lines = (((.8, -.2), (.2, .4)), ((.2, -.4), (.8, .2)))
+        # The oracle enumerates one action per observed world, not one action for both.
+        for node, outcomes in zip(table.tree.nodes[1:], world_lines, strict=True):
+            for edge, (mean, shift) in zip(node.edges, outcomes, strict=True):
+                means[edge.leaf], shifts[edge.leaf] = mean, shift
+        end_turn, wait = table.tree.root_envelopes(means, shifts)
+        for z in np.linspace(-4., 4., 41):
+            expected = max(sum(mean + z * shift for mean, shift in plan) / 2
+                           for plan in product(*world_lines))
+            self.assertAlmostEqual(envelope_at(end_turn, z), expected, places=12)
+            self.assertAlmostEqual(envelope_at(wait, z), means[1], places=12)
 
     def test_bounded_child_variance_never_grows_with_depth_and_keeps_sibling_correlation(self):
         b = Belief([.5], [[.06**2]])
@@ -124,17 +117,7 @@ class VoiTests(unittest.TestCase):
         self.assertGreaterEqual(prior_action_sd(.005, .06), .015)
         self.assertEqual(prior_action_sd(.50, 0.), 0.)
 
-    def test_chance_outcomes_shrinks_toward_prior_until_max_worlds_reaches_children_average(self):
-        self.assertEqual(DEFAULT_MAX_WORLDS, 8)
-        prior = Leaf(0)
-        self.assertEqual(chance_outcomes({}, prior, max_worlds=8), prior)
-        one = chance_outcomes({'0': Leaf(1)}, prior, max_worlds=8)
-        self.assertAlmostEqual(one.outcomes['prior'][0], 7. / 8., places=12)
-        self.assertAlmostEqual(one.outcomes['0'][0], 1. / 8., places=12)
-        full = chance_outcomes({str(i): Leaf(i + 1) for i in range(8)}, prior, max_worlds=8)
-        self.assertNotIn('prior', full.outcomes)
-        self.assertTrue(all(np.isclose(p, 1. / 8.) for p, _ in full.outcomes.values()))
-
+    def test_chance_backup_shrinks_toward_prior_until_all_worlds_are_sampled(self):
         table = DecisionTable({'value': .30, 'logits': [1.0, .0], 'actions': ['Steady', 'Potion']},
                               prior_scale=.08)
         s_steady = next(s for s in table.tree.frontier() if s.path == 'Steady')
