@@ -1,0 +1,24 @@
+# Native VOI combat bridge
+
+`voi_combat_bridge` runs the combat simulator and a frozen network. It exposes one decision at a time so a client such as [`DecisionTable`](../../agents/combat/search/voi/table.py) can explore hypothetical moves before committing to a real one. It does not select moves itself or change `nn_play`.
+
+## Build and run
+
+Set up the repository's native inference dependencies, then run:
+
+```sh
+cmake -S . -B build/main -DCMAKE_BUILD_TYPE=Release
+cmake --build build/main --target voi_combat_bridge
+build/main/apps/voi_combat/voi_combat_bridge MODEL_DIR [--gpu] [--trace]
+```
+
+`MODEL_DIR` is an exported network directory containing `network.toml`. The bridge defaults to CPU inference. `--gpu` enables the exported TensorRT deployments with CPU fallback; only the CPU backend supplies the optional `thinking` output. `--trace` adds combat views and action labels to roots and action traces (including forced moves) to probes.
+
+## JSON-lines protocol
+
+Send one fight-start object to stdin (the `start` object, not a corpus row wrapping it). The bridge replies with the first non-forced decision, or a fight result if there is none. Each subsequent command gets one reply:
+
+- `{"step":{"node":0,"action":1,"world":0}}` explores a hypothetical action by index in that node's full logits. Slot `0` is the current root; a probe reply supplies the child `slot`, `chance`, `terminal`, `value`, `turn`, and observation `key`. Nonterminal replies also include child logits and action labels. Probes do not advance the real fight.
+- `{"play":1}` commits an action by index in the current root's full logits. The reply is the next decision or the fight result (`win`, `capped`, `requests`, and `gpu_requests`). Probe slots reset at each new real decision.
+
+At an unbound node, `world` selects a reproducibly sampled particle. When a probe crosses a chance event, use the same world ID for descendants of that child. A terminal probe reports value `1` for a win and `0` otherwise. `requests` on a probe counts new network evaluations, not cache hits.

@@ -50,9 +50,16 @@ TEST(Fight, AutoPlaysForcedMovesAndStopsOnlyAtARealChoice) {
     for (const auto seed : seeds) {
         auto start = stsrl::scenarios::jaw_worm(seed);
         if (seed == 1) start.player.energy = 0;  // begins with a forced End Turn
-        Fight fight{start, seed};
+        int observed = 0;
+        Fight fight{start, seed, [&](const auto& state, auto action, bool forced) {
+            const auto actions = legal_actions(state);
+            EXPECT_NE(std::ranges::find(actions, action), actions.end());
+            EXPECT_EQ(forced, actions.size() == 1);
+            ++observed;
+        }};
         std::mt19937_64 random{seed};
         for (;;) {
+            EXPECT_EQ(observed, fight.steps());
             ASSERT_TRUE(fight.over() || legal_actions(fight.state()).size() > 1);
             if (fight.over()) break;
             const auto actions = legal_actions(fight.state());
