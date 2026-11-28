@@ -1,49 +1,11 @@
 """Recursive search DAG (Choice / Chance / Leaf) and memoized 1D upper-envelope VOI."""
 from dataclasses import dataclass, field
-from itertools import product
 from math import erfc, exp, inf, isfinite, pi, sqrt
 from typing import Any
 
 import numpy as np
 
 DEFAULT_MAX_WORLDS = 8
-
-
-@dataclass(frozen=True)
-class Leaf:
-    index: int
-
-
-@dataclass(frozen=True)
-class Choice:
-    actions: dict
-
-
-@dataclass(frozen=True)
-class Chance:
-    outcomes: dict  # label -> (probability, child)
-
-
-def policies(node, size):
-    """Enumerate feasible contingent plans (used to verify envelope propagation)."""
-    if isinstance(node, Leaf):
-        reach = np.zeros(size)
-        reach[node.index] = 1.
-        yield {}, reach
-    elif isinstance(node, Choice):
-        for action, child in node.actions.items():
-            for plan, reach in policies(child, size):
-                yield {action: plan}, reach
-    elif isinstance(node, Chance):
-        labels = list(node.outcomes)
-        weights, children = zip(*node.outcomes.values())
-        if min(weights) < 0 or not np.isclose(sum(weights), 1):
-            raise ValueError('invalid chance probabilities')
-        for combination in product(*(policies(c, size) for c in children)):
-            plans, reaches = zip(*combination)
-            yield dict(zip(labels, plans)), weights @ np.stack(reaches)
-    else:
-        raise TypeError(f'unknown tree node: {node!r}')
 
 
 @dataclass(frozen=True)
@@ -157,26 +119,6 @@ def envelope_mean(hull):
     return float(envelope_at(hull, 0.) + gain)
 
 
-def envelope_gain(intercepts, slopes):
-    hull = upper_hull(zip(slopes, intercepts))
-    return max(0., float(envelope_mean(hull) - envelope_at(hull, 0.)))
-
-
-def node_envelope(node, means, shifts):
-    if isinstance(node, Leaf):
-        return [(-inf, float(shifts[node.index]), float(means[node.index]))]
-    if isinstance(node, Choice):
-        return upper_hull((m, b) for child in node.actions.values()
-                          for _, m, b in node_envelope(child, means, shifts))
-    if isinstance(node, Chance):
-        weights, children = zip(*node.outcomes.values())
-        if min(weights) < 0 or not np.isclose(sum(weights), 1):
-            raise ValueError('invalid chance probabilities')
-        hulls = [node_envelope(c, means, shifts) for c in children]
-        return _combine_chance_hulls(weights, hulls)
-    raise TypeError(f'unknown tree node: {node!r}')
-
-
 def root_voi_from_envelopes(envelopes):
     if len(envelopes) <= 1:
         return 0.
@@ -214,14 +156,6 @@ def root_flip_probability(envelopes):
     return min(1., max(0., float(prob)))
 
 
-def root_voi(root, means, shifts):
-    """Expected improvement in today's root choice: E[max_a Q_a(Z)] - max_a E[Q_a(Z)]."""
-    if not isinstance(root, Choice) or len(root.actions) <= 1:
-        return 0.
-    envelopes = [node_envelope(child, means, shifts) for child in root.actions.values()]
-    return root_voi_from_envelopes(envelopes)
-
-
 def chance_weights(num_sampled, max_worlds=DEFAULT_MAX_WORLDS):
     """Return (prior_weight, per_world_weight) for n sampled worlds out of capacity c = max_worlds."""
     n = int(num_sampled)
@@ -231,27 +165,6 @@ def chance_weights(num_sampled, max_worlds=DEFAULT_MAX_WORLDS):
     if n >= c:
         return 0., 1. / n
     return (c - n) / c, 1. / c
-
-
-def chance_outcomes(sampled, prior_leaf, max_worlds=DEFAULT_MAX_WORLDS):
-    """Shrink sampled Chance world outcomes toward prior_leaf until max_worlds samples are observed.
-
-    With n sampled worlds and capacity c = max_worlds:
-    - n == 0: 100% prior_leaf
-    - 1 <= n < c: (c - n) / c on prior_leaf and 1 / c on each sampled world
-    - n >= c: 1 / n on each sampled world (100% children average, 0% prior)
-    """
-    n = len(sampled)
-    if n == 0:
-        return prior_leaf
-    prior_w, world_w = chance_weights(n, max_worlds)
-    if prior_w == 0.:
-        outcomes = {k: (world_w, child) for k, child in sampled.items()}
-        return next(iter(outcomes.values()))[1] if n == 1 else Chance(outcomes)
-    outcomes = {'prior': (prior_w, prior_leaf)}
-    for k, child in sampled.items():
-        outcomes[k] = (world_w, child)
-    return Chance(outcomes)
 
 
 class SearchTree:
@@ -407,27 +320,6 @@ class SearchTree:
     def root_envelopes(self, means, shifts):
         memo = {}
         return [self.edge_hull(e, means, shifts, memo) for e in self.nodes[0].edges]
-
-    def dag_root_voi(self, means, shifts):
-        return root_voi_from_envelopes(self.root_envelopes(means, shifts))
-
-    def _edge_expr(self, edge):
-        if not edge.worlds:
-            return Leaf(edge.leaf)
-        if not edge.chance:
-            cid = next(iter(edge.worlds.values()))
-            return Leaf(edge.leaf) if cid is None else self._node_expr(self.nodes[cid])
-        sampled = {
-            str(w): (Leaf(edge.world_leaves.get(w, edge.leaf)) if cid is None else self._node_expr(self.nodes[cid]))
-            for w, cid in edge.worlds.items()
-        }
-        return chance_outcomes(sampled, Leaf(edge.leaf), self.max_worlds)
-
-    def _node_expr(self, node):
-        return Choice({i: self._edge_expr(e) for i, e in enumerate(node.edges)})
-
-    def root_choice(self):
-        return self._node_expr(self.nodes[0])
 
     def edge_value(self, edge, means, memo=None):
         zeros = np.zeros(len(means))

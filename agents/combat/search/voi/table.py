@@ -7,8 +7,7 @@ import numpy as np
 
 from .scorer import DEFAULT_SCORER, RowScorer, STRESS_MULTIPLIER
 from .tree import (
-    Choice, DEFAULT_MAX_WORLDS, SearchTree, envelope_gain,
-    root_flip_probability, root_voi, root_voi_from_envelopes, softmax,
+    DEFAULT_MAX_WORLDS, SearchTree, root_flip_probability, root_voi_from_envelopes, softmax,
 )
 
 DEFAULT_PRIOR_SCALE = .03
@@ -128,21 +127,6 @@ class Belief:
         self.cov -= np.outer(shift, shift)
         self.log_weights -= np.log(self.scales) + .5 * (z / self.scales)**2
         self.log_weights -= np.logaddexp.reduce(self.log_weights)
-
-    def shifts_gain(self, shift, target):
-        if isinstance(target, SearchTree):
-            return [target.dag_root_voi(self.mean, shift * s) for s in self.scales]
-        if isinstance(target, Choice):
-            return [root_voi(target, self.mean, shift * s) for s in self.scales]
-        intercepts, slopes = target @ self.mean, target @ shift
-        return [envelope_gain(intercepts, slopes * s) for s in self.scales]
-
-    def gain_by_scale(self, m, target):
-        _, _, shift = self.prediction(m)
-        return self.shifts_gain(shift, target)
-
-    def voi(self, m, target):
-        return sum(float(w) * g for w, g in zip(np.exp(self.log_weights), self.gain_by_scale(m, target)))
 
 
 adaptive_belief = partial(Belief, scales=(1., 3.), probabilities=(.9, .1))
@@ -278,7 +262,10 @@ class DecisionTable:
             gains = [root_voi_from_envelopes(envs) for envs in envelopes_by_scale]
             voi_1 = float(weights @ gains)
             flip_prob_1 = float(weights @ [root_flip_probability(envs) for envs in envelopes_by_scale])
-            voi_stress = float(weights @ self.belief.shifts_gain(STRESS_MULTIPLIER * shift, self.tree))
+            voi_stress = float(weights @ [
+                root_voi_from_envelopes(self.tree.root_envelopes(self.belief.mean, (STRESS_MULTIPLIER * shift) * s))
+                for s in self.belief.scales
+            ])
             base_rows.append(dict(
                 id=step.key, kind=step.kind, node_id=step.node_id, edge_idx=step.edge_idx,
                 action_idx=step.action_idx, world=step.world, depth=step.depth,
