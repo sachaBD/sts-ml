@@ -7,7 +7,8 @@ from agents.combat.search.voi.scorer import DEFAULT_SCORER
 from agents.combat.search.voi.table import Belief, adaptive_belief
 from apps.voi_combat.client import exchange
 
-from .record_combat import action_labels, record_decision
+from .decision import action_labels
+from .record_combat import record_decision
 
 
 def parse_thinking_override(raw):
@@ -38,13 +39,17 @@ def settings(data):
                 scorer_mode=scorer_mode, thinking_override=thinking_override)
 
 
-def search(proc, root, config):
+def search_options(config):
     options = dict(config)
     factory = adaptive_belief if options.pop('uncertainty') == 'adaptive' else Belief
     scorer_mode = options.pop('scorer_mode', 'learned')
     sts_scorer = options.pop('scorer', DEFAULT_SCORER)
     scorer = sts_scorer if scorer_mode == 'learned' and sts_scorer is not None else DEFAULT_SCORER
-    return record_decision(proc, root, belief_factory=factory, scorer=scorer, **options)[:2]
+    return dict(belief_factory=factory, scorer=scorer, **options)
+
+
+def search(proc, root, config):
+    return record_decision(proc, root, **search_options(config))[:2]
 
 
 def restore_prefix(proc, start, prefix):

@@ -64,6 +64,16 @@ ul{list-style:none;margin:0;padding:0}li ul{margin-left:12px;padding-left:12px;b
     <button id="next-decision" type="button">Next decision →</button>
   </span>
 </section>
+<section class="panel" id="browser-controls" hidden>
+  <label>Model <select id="browser-model"></select></label>
+  <button id="browser-start" type="button">Start fight</button>
+  <details><summary>Edit Ironclad deck</summary>
+    <label>One card enum per line, append + for upgraded cards
+      <textarea id="browser-deck" rows="8" cols="32" spellcheck="false"></textarea>
+    </label>
+    <p>Uses the selected fight's encounter, HP, relics, potions, and seed. Editing clears bottled cards.</p>
+  </details>
+</section>
 <details class="panel" id="starting-deck" hidden>
   <summary id="deck-title">Starting deck</summary>
   <p class="combat-line" id="deck-cards"></p>
@@ -102,7 +112,9 @@ ul{list-style:none;margin:0;padding:0}li ul{margin-left:12px;padding-left:12px;b
   <p id="explanation"></p>
   <div id="math"></div>
 </dialog>
+<!-- browser runtime -->
 <script>
+const browserMode = typeof browserVOI !== 'undefined';
 const $ = id => document.getElementById(id);
 const pct = x => `${(100*x).toFixed(2)}%`;
 const pp = (x, digits = 3) => (100*x).toFixed(digits);
@@ -400,7 +412,7 @@ function render() {
 }
 
 function syncUrl() {
-  if (!replay) return;
+  if (!replay || browserMode) return;
   const params = new URLSearchParams();
   if (selectedFight()) {
     params.set('fight', $('fight').value);
@@ -472,7 +484,7 @@ function updateControls() {
   $('settings').hidden = native && !live;
   $('duel-seed').hidden = native;
   $('duel-seed').querySelector('input').disabled = native;
-  $('native-picker').hidden = !native;
+  $('native-picker').hidden = !native || browserMode;
   const decision = Number($('decision').value);
   $('prev-decision').disabled = busy || !native || decision <= 0;
   $('next-decision').disabled = busy || !native || decision >= fight.decisions.length - 1;
@@ -483,6 +495,7 @@ function updateControls() {
   $('recorded-parameters').hidden = !replay?.native || !native;
   $('run').textContent = native ? 'Rerun decision' : 'Run';
   $('run').disabled = busy || (native && !ready);
+  if (browserMode) for (const key of ['fight', 'browser-model', 'browser-start', 'browser-deck']) $(key).disabled = busy;
   for (const key of ['play-action', 'play-turn']) {
     $(key).hidden = !live;
     $(key).disabled = busy || !ready;
@@ -494,10 +507,14 @@ async function load(url, options, {key = null, initialStep = null, skipPopulate 
   updateControls();
   $('status').textContent = 'Loading…';
   try {
-    const response = await fetch(url, options);
-    const data = await response.json();
+    let data;
+    if (typeof url === 'function') data = await url();
+    else {
+      const response = await fetch(url, options);
+      data = await response.json();
+      if (!response.ok) throw Error(data.error);
+    }
     if (id !== request) return;
-    if (!response.ok) throw Error(data.error);
     replay = data;
     loadedOrigin = key;
     if (data.native && !skipPopulate) {
@@ -528,6 +545,7 @@ const loadDecision = (initialStep = null, skipPopulate = false) => {
 };
 function runLive(operation, historyOverride = null, initialStep = null) {
   if (!$('settings').reportValidity()) return;
+  if (browserMode) return runBrowser(operation);
   return load('/api/live', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -557,7 +575,66 @@ for (const [id, delta] of [['prev-decision', -1], ['next-decision', 1]]) {
   };
 }
 
+let browserCatalog;
+function browserDeck() {
+  const original = JSON.parse(selectedFight().start_json).deck;
+  const cards = browserCatalog.cards;
+  const names = original.map(c => cards[c.id] + (c.upgraded ? '+' : ''));
+  const lines = $('browser-deck').value.trim().split(/\s+/);
+  if (JSON.stringify(lines) === JSON.stringify(names)) return original;
+  return lines.map(line => {
+    const upgraded = line.endsWith('+');
+    const id = cards.indexOf(line.replace(/\+$/, '').toUpperCase());
+    if (id <= 0) throw Error(`Unknown card: ${line}`);
+    return {id, upgraded, misc:0};
+  });
+}
+function runBrowser(op) {
+  if (!$('settings').reportValidity()) return;
+  return load(async () => {
+    const message = {op, settings:Object.fromEntries(settings())};
+    if (op === 'open') {
+      loadedOrigin = null;
+      const fight = selectedFight();
+      const deck = browserDeck();
+      Object.assign(message, {deck, start_json:fight.start_json, model:$('browser-model').value,
+        card_count:browserCatalog.cards.length});
+      const result = await browserVOI.run(message);
+      fight.deck = deck.map(c => humanName(browserCatalog.cards[c.id]) + (c.upgraded ? '+' : ''));
+      return result;
+    }
+    return browserVOI.run(message);
+  }, undefined, {key:JSON.stringify(origin()), skipPopulate:true});
+}
+async function initBrowser() {
+  browserCatalog = await browserVOI.catalog();
+  fights = browserCatalog.fights.map(fight => ({...fight, live:true, decisions:[]}));
+  $('fight').replaceChildren(...fights.map((fight, i) => new Option(fight.name, i)));
+  $('browser-model').replaceChildren(...browserCatalog.models.map(model => new Option(model.name, model.url)));
+  $('browser-controls').hidden = false;
+  function preset() {
+    loadedOrigin = null;
+    $('browser-deck').value = JSON.parse(selectedFight().start_json).deck
+      .map(c => browserCatalog.cards[c.id] + (c.upgraded ? '+' : '')).join('\n');
+    updateControls();
+  }
+  $('fight').onchange = preset;
+  for (const key of ['browser-model', 'browser-deck']) $(key).oninput = () => {
+    loadedOrigin = null;
+    updateControls();
+  };
+  $('browser-start').onclick = () => runBrowser('open');
+  populate([['scorer_mode', 'cold']]);
+  $('settings').elements.namedItem('scorer_mode').querySelector('[value="learned"]').disabled = true;
+  preset();
+}
+
 (async function init() {
+  if (browserMode) {
+    try { await initBrowser(); }
+    catch (error) { $('status').textContent = error.message; }
+    return;
+  }
   const initial = new URLSearchParams(location.search);
   const paramKeys = ['seed', 'budget', 'shortlist', 'price', 'prior_scale',
                      'initial_sd_cap', 'probe_sd', 'thinking_override', 'uncertainty', 'scorer_mode'];
