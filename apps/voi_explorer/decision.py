@@ -13,7 +13,7 @@ def action_labels(actions):
     return [name if counts[name] == 1 else f'{name} [{i+1}]' for i, name in enumerate(names)]
 
 
-def decision_probes(root, price, budget, **selector_settings):
+def decision_probes(root, price, budget, *, trace=True, **selector_settings):
     labels = action_labels(root['actions'])
     table = DecisionTable(dict(root, actions=labels), sim_ref=0, **selector_settings)
     view = DecisionView(table, labels, root['value'], softmax(root['logits']).tolist(), budget, price,
@@ -24,8 +24,10 @@ def decision_probes(root, price, budget, **selector_settings):
     frames = []
     while True:
         chosen = table.select(price, budget - spent)
-        frames.append(dict(state=view.snapshot(spent, q_calls, s_calls), rows=view.candidates(spent),
-                           selected=chosen.key if chosen else None, observation=observation))
+        if trace or chosen is None:
+            frames.append(dict(state=view.snapshot(spent, q_calls, s_calls),
+                               rows=view.candidates(spent) if trace else [],
+                               selected=chosen.key if chosen else None, observation=observation))
         if chosen is None:
             break
         parent_slot = int(table.tree.nodes[chosen.node_id].sim_ref)

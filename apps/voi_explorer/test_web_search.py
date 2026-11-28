@@ -11,9 +11,9 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         played = []
         probed = []
 
-        def probes(root, **settings):
+        def probes(root, *args, **settings):
             reply = yield dict(step=root['step'])
-            return dict(frames=[dict(state=dict(move=reply['move']))]), root['step'], 1
+            return dict(recommended_action=root['step'], actions=[dict(label=reply['move'])] * len(roots))
 
         async def bridge(raw):
             command = json.loads(raw)
@@ -25,8 +25,8 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         config = dict(price=0, budget=4, shortlist=8, probe_sd=.08, prior_scale=.03,
                       initial_sd_cap=.06, uncertainty='fixed')
-        with patch('apps.voi_explorer.web_search.decision_probes', probes):
-            root, reply = await search(bridge, roots[0], config, 'turn')
+        with patch('apps.voi_explorer.web_search.inspect', probes):
+            root, reply = await search(bridge, roots[0], config, 'turn', 'checkpoint')
         self.assertEqual(root, roots[2])
         self.assertEqual(played, [0, 1])
         self.assertEqual(probed, [0, 1, 2])

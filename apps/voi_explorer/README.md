@@ -51,3 +51,24 @@ for one year. The HTML revalidates on each visit. If deploying to a different st
 it to serve precompressed `.gz` sidecars and set `Cache-Control` on `assets-*` paths; the original files
 work without compression. Keep old asset directories available during a rollout if clients may still be
 using the previous page.
+
+## Inspect a decision from Python
+
+Build `voi_combat_bridge` and use a trusted fight start and exported CPU model:
+
+```python
+from apps.voi_explorer.api import inspect_decision
+
+report = inspect_decision(start, model=model_directory, moves=[],
+                          settings={"budget": 12}, detail="summary")
+choice = report["actions"][report["recommended_action"]]
+```
+
+`moves` replays an explicit prefix of legal action IDs; the recommended move is never committed.
+An action ID is an index within that position's legal actions, not a global card or action ID.
+The report identifies its schema version, checkpoint, inference backend, and observation key.
+A missing Q or SD is `null` for actions outside the shortlist. Use `detail="full"` for the same
+probe frames, candidate scores and graphs rendered in the browser. The browser worker also accepts
+`{id, op: "inspect", detail, settings}` after a fight is open. Its default is `summary` and it does
+not advance the fight. Native and browser inference may differ slightly; native exports may also
+supply an optional `thinking` output that the current browser adapter does not supply.

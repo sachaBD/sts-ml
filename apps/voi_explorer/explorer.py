@@ -13,8 +13,10 @@ from agents.combat.search.voi.table import (
     Belief, DEFAULT_INITIAL_SD_CAP, DEFAULT_PRIOR_SCALE, DEFAULT_PROBE_SD,
     DEFAULT_SHORTLIST, adaptive_belief, buy,
 )
+from apps.voi_combat.client import bridge_process
 
-from .live_combat import bridge_process, parse_thinking_override, play_branch, settings
+from .inspection import parse_thinking_override, settings
+from .live_combat import play_branch
 from .session import DEFAULT_DUEL_BUDGET, DEFAULT_DUEL_PRICE, Session
 
 

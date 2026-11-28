@@ -1,29 +1,30 @@
 """Run the same probe selector against an asynchronous browser combat session."""
 import json
 
-from .decision import decision_probes
-from .live_combat import settings, search_options
+from .inspection import inspect
 
 
-async def search(bridge, root, raw_settings, operation):
-    if operation not in ('rerun', 'action', 'turn'):
+async def search(bridge, root, raw_settings, operation, checkpoint, detail='full'):
+    if operation not in ('rerun', 'inspect', 'action', 'turn'):
         raise ValueError('invalid operation')
-    config = search_options(settings(raw_settings))
     played = []
     start_turn = root['turn']
     while True:
-        probes = decision_probes(root, **config)
+        probes = inspect(root, raw_settings, checkpoint=checkpoint, backend='onnx-web', detail=detail)
         try:
             command = next(probes)
             while True:
                 result = json.loads(await bridge(json.dumps(command)))
                 command = probes.send(result)
         except StopIteration as done:
-            replay, move, _ = done.value
-        reply = dict(native=True, live=True, played=played, **replay)
+            report = done.value
+        if operation == 'inspect':
+            return root, report
+        reply = dict(native=True, live=True, played=played, **report)
         if operation == 'rerun' or (played and (operation == 'action' or root['turn'] != start_turn)):
             return root, reply
-        played.append(replay['frames'][-1]['state']['move'])
+        move = report['recommended_action']
+        played.append(report['actions'][move]['label'])
         root = json.loads(await bridge(json.dumps(dict(play=move))))
         if 'win' in root:
             return root, dict(reply, terminal=root)

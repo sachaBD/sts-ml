@@ -57,17 +57,19 @@ request = json.loads(request_json)
 deck_start(request['start_json'], request['deck'], request['card_count'])`);
     root = JSON.parse(await bridge(JSON.stringify({ start_json, encoding: model.encoding })));
     if ('win' in root) throw new Error('Fight ended before its first decision');
-  } else if (message.op === 'rerun' && root && !('win' in root)) {
+  } else if (['inspect', 'rerun'].includes(message.op) && root && !('win' in root)) {
     root = JSON.parse(await bridge(JSON.stringify({ root: true })));
   } else if (!['action', 'turn'].includes(message.op) || !root || 'win' in root) {
     throw new Error('No decision to play');
   }
   python.globals.set('request_json', JSON.stringify(message));
   python.globals.set('root_json', JSON.stringify(root));
+  python.globals.set('checkpoint', new URL(model.url, self.location.href).href);
   const result = await python.runPythonAsync(`
 request = json.loads(request_json)
 root, reply = await search(bridge, json.loads(root_json), request['settings'],
-                           'rerun' if request['op'] == 'open' else request['op'])
+                           'rerun' if request['op'] == 'open' else request['op'], checkpoint,
+                           request.get('detail', 'summary') if request['op'] == 'inspect' else 'full')
 json.dumps([root, reply], allow_nan=False)`);
   let reply;
   [root, reply] = JSON.parse(result);
