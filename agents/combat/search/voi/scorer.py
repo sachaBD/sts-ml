@@ -155,9 +155,9 @@ def extract_row_features(tree, means, base_rows, remaining, price):
         depth_norm = float(row['depth']) / max_depth
 
         edge_prior = float(edge.prior)
-        explored_mass = sum(float(e.prior) for e in parent.edges if e.worlds or e.terminal)
+        explored_mass = sum(float(e.prior) for e in parent.edges if e.outcome_count or e.terminal)
         excluded_mass = float(parent.excluded_mass)
-        world_cov = len(edge.worlds) / max_worlds
+        world_cov = edge.outcome_count / max_worlds
 
         touched = tree.root_reach(nid, eidx)
         touches_leader = 1. if r_star in touched else 0.

@@ -97,6 +97,28 @@ class VoiTests(unittest.TestCase):
         self.assertEqual(len(table.tree.ancestors(shared_nid)), len(set(table.tree.ancestors(shared_nid))))
         self.assertEqual(table.tree.root_reach(shared_nid), (0, 1))
 
+    def test_chance_samples_link_only_within_the_same_world_and_clone_independently(self):
+        table = DecisionTable({'value': .5, 'logits': [1., 0.], 'actions': ['Roll', 'Reroll']})
+
+        def observe(d, action, world):
+            step = next(s for s in d.tree.frontier() if s.node_id == 0
+                        and s.action_idx == action and s.world == world)
+            d.observe_step(step, value=.5, chance=True, state_key='same-observation',
+                           actions=['Strike'], logits=[1.])
+
+        observe(table, 0, 0)
+        observe(table, 1, 0)
+        roll, reroll = table.tree.nodes[0].edges
+        self.assertEqual(roll.samples[0].child, reroll.samples[0].child)
+
+        fork = table.clone()
+        before = table.root_values()
+        observe(fork, 0, 1)
+        fork_roll = fork.tree.nodes[0].edges[0]
+        self.assertNotEqual(fork_roll.samples[0].child, fork_roll.samples[1].child)
+        self.assertNotIn(1, roll.samples)
+        np.testing.assert_array_equal(table.root_values(), before)
+
     def test_chance_roll_on_one_branch_does_not_leak_world_offset_into_public_branch(self):
         table = DecisionTable({'value': .5, 'logits': [1.0, .8], 'actions': ['PublicMove', 'RandomPotion']})
         before = next(r for r in table.candidates(0., 10) if r['label'] == 'PublicMove')['predicted']

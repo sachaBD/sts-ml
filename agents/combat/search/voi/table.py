@@ -1,5 +1,5 @@
 """Kalman belief and recomputed DAG candidate decision table."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from math import sqrt
 
@@ -199,14 +199,12 @@ class DecisionTable:
         t = object.__new__(SearchTree)
         t.max_worlds, t.max_depth = self.tree.max_worlds, self.tree.max_depth
         t.by_key = dict(self.tree.by_key)
-        from .tree import Edge, Node
+        from .tree import Node
         t.nodes = [
             Node(
                 n.id, set(n.parents), n.depth, n.turn, n.world, n.state_key, n.label,
                 n.value, n.prior_sd, n.prior.copy(), n.logits.copy(), n.thinking,
-                [Edge(e.action_idx, e.label, e.prior, e.logit_gap, e.leaf, e.chance, e.terminal,
-                      dict(e.worlds), dict(e.world_leaves), dict(e.world_values))
-                 for e in n.edges],
+                [replace(e, samples=dict(e.samples)) for e in n.edges],
                 n.spent, n.sim_ref, n.excluded_mass, n.innovation,
             )
             for n in self.tree.nodes
@@ -229,10 +227,10 @@ class DecisionTable:
     def step_prediction(self, step):
         if step.kind == 'sample':
             edge = self.tree.nodes[step.node_id].edges[step.edge_idx]
-            n, c = len(edge.worlds), self.max_worlds
+            n, c = len(edge.samples), self.max_worlds
             prior_mean = float(self.belief.mean[step.leaf])
-            adj = [v - float(self.belief.mean[self.world_offset + w])
-                   for w, v in edge.world_values.items()]
+            adj = [sample.value - float(self.belief.mean[self.world_offset + w])
+                   for w, sample in edge.samples.items()]
             noise_var = chance_sample_variance(prior_mean, adj, self.probe_sd)
             bw_idx = self.world_offset + step.world
             bw_mean = float(self.belief.mean[bw_idx])
@@ -313,8 +311,8 @@ class DecisionTable:
         if is_chance_edge:
             if step.world >= 0:
                 prior_mean = float(self.belief.mean[step.leaf])
-                adj = [v - float(self.belief.mean[self.world_offset + w])
-                       for w, v in edge.world_values.items()]
+                adj = [sample.value - float(self.belief.mean[self.world_offset + w])
+                       for w, sample in edge.samples.items()]
                 w_noise = (float(self.belief.cov[step.leaf, step.leaf])
                            + chance_sample_variance(prior_mean, adj, self.probe_sd))
                 h_w = np.zeros(len(self.belief.mean))

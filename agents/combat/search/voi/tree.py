@@ -24,6 +24,13 @@ class Step:
         return f'{self.node_id}:{self.edge_idx}:{self.world}'
 
 
+@dataclass(frozen=True)
+class WorldSample:
+    value: float
+    child: int | None = None
+    terminal_leaf: int | None = None
+
+
 @dataclass
 class Edge:
     action_idx: int
@@ -31,11 +38,24 @@ class Edge:
     prior: float
     logit_gap: float
     leaf: int
-    chance: bool = False
     terminal: bool = False
-    worlds: dict = field(default_factory=dict)        # world_id -> child node_id | None
-    world_leaves: dict = field(default_factory=dict)  # world_id -> leaf index for terminal worlds
-    world_values: dict = field(default_factory=dict)  # world_id -> observed scalar value
+    child: int | None = None
+    samples: dict[int, WorldSample] = field(default_factory=dict)
+
+    @property
+    def chance(self):
+        return bool(self.samples)
+
+    @property
+    def outcome_count(self):
+        return len(self.samples) if self.chance else int(self.child is not None)
+
+    def children(self):
+        if self.child is not None:
+            yield self.child
+        for sample in self.samples.values():
+            if sample.child is not None:
+                yield sample.child
 
 
 @dataclass
@@ -207,7 +227,7 @@ class SearchTree:
         anc = set(self.ancestors(node_id))
         return tuple(
             r for r, e in enumerate(self.nodes[0].edges)
-            if any(cid in anc for cid in e.worlds.values() if cid is not None)
+            if any(cid in anc for cid in e.children())
         )
 
     def _reaches(self, start_id, target_id):
@@ -221,9 +241,7 @@ class SearchTree:
                 continue
             seen.add(cur)
             for e in self.nodes[cur].edges:
-                for cid in e.worlds.values():
-                    if cid is not None:
-                        stack.append(cid)
+                stack.extend(e.children())
         return False
 
     def find_transposition(self, parent_id, chance, world, state_key):
@@ -236,32 +254,28 @@ class SearchTree:
             return None, False
         return cid, self._reaches(cid, parent_id)
 
-    def link_existing(self, step, chance, value, target_id):
+    def _record_outcome(self, step, chance, value, *, child=None, terminal_leaf=None):
         parent = self.nodes[step.node_id]
         edge = parent.edges[step.edge_idx]
-        edge.chance = bool(chance and parent.world < 0)
-        child_world = int(step.world) if (chance or parent.world >= 0) else -1
-        if edge.chance or parent.world >= 0:
-            edge.world_values[int(step.world)] = float(value)
-        edge.worlds[child_world] = int(target_id)
-        self.nodes[target_id].parents.add(parent.id)
+        if chance and parent.world < 0:
+            edge.samples[step.world] = WorldSample(float(value), child, terminal_leaf)
+        else:
+            edge.child = child
+            edge.terminal = child is None
+
+    def link_existing(self, step, chance, value, target_id):
+        self._record_outcome(step, chance, value, child=int(target_id))
+        self.nodes[target_id].parents.add(step.node_id)
 
     def add_child(self, step, chance, turn, value, prior_sd, action_indices=(), child_labels=(),
                   child_prior=(), child_logits=(), thinking=(), child_leaves=(),
                   *, excluded_mass=0., innovation=0., state_key=None, sim_ref=None,
                   terminal=False, terminal_leaf=None):
         parent = self.nodes[step.node_id]
-        edge = parent.edges[step.edge_idx]
-        edge.chance = bool(chance and parent.world < 0)
-        if edge.chance or parent.world >= 0:
-            edge.world_values[int(step.world)] = float(value)
         if terminal or not len(child_labels):
-            if not edge.chance:
-                edge.terminal = True
-            else:
-                w = int(step.world)
-                edge.worlds[w] = None
-                edge.world_leaves[w] = edge.leaf if terminal_leaf is None else int(terminal_leaf)
+            if terminal_leaf is None:
+                terminal_leaf = step.leaf
+            self._record_outcome(step, chance, value, terminal_leaf=int(terminal_leaf))
             return None
         cid = len(self.nodes)
         prior_arr = np.asarray(child_prior, dtype=float)
@@ -276,7 +290,7 @@ class SearchTree:
             tuple(float(x) for x in thinking), edges, 0, sim_ref,
             float(excluded_mass), float(innovation),
         ))
-        edge.worlds[child_world] = cid
+        self._record_outcome(step, chance, value, child=cid)
         if state_key is not None:
             self.by_key[(state_key, child_world)] = cid
         return cid
@@ -287,21 +301,20 @@ class SearchTree:
     def edge_hull(self, edge, means, shifts, memo=None):
         if memo is None:
             memo = {}
-        if not edge.worlds:
+        if edge.child is not None:
+            return self.node_hull(edge.child, means, shifts, memo)
+        if not edge.samples:
             return self._leaf_hull(edge.leaf, means, shifts)
-        if not edge.chance:
-            cid = next(iter(edge.worlds.values()))
-            return self._leaf_hull(edge.leaf, means, shifts) if cid is None else self.node_hull(cid, means, shifts, memo)
-        prior_w, world_w = chance_weights(len(edge.worlds), self.max_worlds)
+        prior_w, world_w = chance_weights(len(edge.samples), self.max_worlds)
         weights, hulls = [], []
-        if prior_w > 0.:
+        if prior_w > 0:
             weights.append(prior_w)
             hulls.append(self._leaf_hull(edge.leaf, means, shifts))
-        for w, cid in edge.worlds.items():
+        for sample in edge.samples.values():
             weights.append(world_w)
             hulls.append(
-                self._leaf_hull(edge.world_leaves.get(w, edge.leaf), means, shifts)
-                if cid is None else self.node_hull(cid, means, shifts, memo)
+                self._leaf_hull(sample.terminal_leaf, means, shifts)
+                if sample.child is None else self.node_hull(sample.child, means, shifts, memo)
             )
         return hulls[0] if len(hulls) == 1 else _combine_chance_hulls(weights, hulls)
 
@@ -351,19 +364,21 @@ class SearchTree:
             if edge.terminal:
                 continue
             path = f'{prefix} → {edge.label}' if prefix else edge.label
-            if not edge.worlds:
+            if not edge.outcome_count:
                 w = 0 if node.world < 0 else node.world
                 out.append(Step(node.id, i, edge.action_idx, w, edge.leaf,
                                 node.depth + 1, 'expand', path))
                 continue
-            if edge.chance and len(edge.worlds) < self.max_worlds:
-                next_w = len(edge.worlds)
+            if edge.child is not None:
+                self._collect_frontier(self.nodes[edge.child], path, out, visited)
+                continue
+            if len(edge.samples) < self.max_worlds:
+                next_w = len(edge.samples)
                 out.append(Step(node.id, i, edge.action_idx, next_w, edge.leaf,
                                 node.depth + 1, 'sample', f'{path} [W{next_w+1}]'))
-            for w, cid in edge.worlds.items():
-                if cid is not None:
-                    tag = f'{path} [W{w+1}]' if edge.chance else path
-                    self._collect_frontier(self.nodes[cid], tag, out, visited)
+            for w, sample in edge.samples.items():
+                if sample.child is not None:
+                    self._collect_frontier(self.nodes[sample.child], f'{path} [W{w+1}]', out, visited)
 
     def serialize(self, means, sds):
         rendered = set()
@@ -377,11 +392,11 @@ class SearchTree:
             edges = []
             if not shared:
                 for i, (e, q) in enumerate(zip(node.edges, qs)):
-                    children = [build(self.nodes[cid]) for cid in e.worlds.values() if cid is not None]
+                    children = [build(self.nodes[cid]) for cid in e.children()]
                     edges.append(dict(
                         label=e.label, prior=e.prior, q=q, leaf_mean=float(means[e.leaf]),
                         sd=float(sds[e.leaf]), best=(i == best_i), chance=e.chance,
-                        terminal=e.terminal, worlds=len(e.worlds), max_worlds=self.max_worlds,
+                        terminal=e.terminal, worlds=e.outcome_count, max_worlds=self.max_worlds,
                         children=children,
                     ))
             return dict(id=node.id, depth=node.depth, turn=node.turn, world=node.world,
