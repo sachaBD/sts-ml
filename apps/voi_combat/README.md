@@ -22,3 +22,20 @@ Send one fight-start object to stdin (the `start` object, not a corpus row wrapp
 - `{"play":1}` commits an action by index in the current root's full logits. The reply is the next decision or the fight result (`win`, `capped`, `requests`, and `gpu_requests`). Probe slots reset at each new real decision.
 
 At an unbound node, `world` selects a reproducibly sampled particle. When a probe crosses a chance event, use the same world ID for descendants of that child. A terminal probe reports value `1` for a win and `0` otherwise. `requests` on a probe counts new network evaluations, not cache hits.
+
+## Paired-fight benchmark
+
+Compare VOI against the **greedy network policy** (highest logit, no probes), not against `nn_play` or Gumbel search. Each arm plays every input start through victory, defeat, or the bridge's fight cap. Starts are JSONL rows with `fight_id` and `start` fields; use held-out starts for evaluation.
+
+```sh
+PY=.venv/bin/python
+OUT=runs/voi-benchmark/fights.jsonl
+$PY -m apps.voi_combat.benchmark --bridge build/main/apps/voi_combat/voi_combat_bridge \
+    --model "$MODEL_DIR" --starts "$STARTS_JSONL" --out "$OUT" \
+    --prices .002 .0005 --cap 12 --jobs 4
+$PY -m apps.voi_combat.report "$OUT"
+```
+
+Each price is the cost of one probe in the selector, and `--cap` is the maximum probes per decision. Without `--scorer`, VOI uses the analytical score. Use `--gpu --jobs 1` with a full TensorRT export if needed. The benchmark refuses to overwrite an existing result journal.
+
+The report gives the fight count, win rate, paired win-rate difference from greedy, and the mean change in actual network requests per fight (cache hits excluded). Win-rate differences are fractions, not percentage points. The 95% percentile bootstrap interval resamples paired starts within each encounter; it assumes starts are independent within an encounter. Capped fights count as non-wins and are reported separately. Use a completed run for comparisons; an interrupted journal may contain only a prefix of the starts.
