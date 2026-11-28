@@ -7,14 +7,12 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const createGumbel = createRequire(import.meta.url)(process.argv[2] ?? path.join(root, 'build/gumbel-wasm/gumbel.js'));
 
-globalThis.ort = { Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } } };
-globalThis.gumbelSession = {
-  async run({ tokens: { dims: [, count] } }) {
-    return { value: { data: new Float32Array([0.5]) }, logits: { data: new Float32Array(count) } };
-  },
-};
-
 const mod = await createGumbel();
+mod.predictTokens = async (_tokens, _count, _width, actions) => {
+  const output = new Float32Array(actions + 1);
+  output[0] = 0.5;
+  return output;
+};
 const call = async (cmd) => {
   const out = JSON.parse(await mod.ccall('session_json', 'string', ['string'], [JSON.stringify(cmd)], { async: true }));
   if (out.error) throw new Error(out.error);

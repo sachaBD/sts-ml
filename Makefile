@@ -28,9 +28,10 @@ clean-data: ## Preview Gumbel run cleanup: RUN=path; ARGS="--apply --drop-replay
 
 # Browser WASM backend for combat inspection. Activate Emscripten before building.
 LIGHTSPEED ?= $(abspath ../lightspeed)
+WASM_BUILD_DIR ?= build/gumbel-wasm
 .PHONY: pages-wasm
 pages-wasm: ## Compile current simulator, encodings and inspection Session to browser WASM
 	@cmake_bin=$$(command -v cmake); \
-	emcmake "$$cmake_bin" -S apps/combat_inspector/wasm -B build/gumbel-wasm -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
-	"$$cmake_bin" --build build/gumbel-wasm --parallel 4
+	emcmake "$$cmake_bin" -S apps/combat_inspector/wasm -B "$(WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
+	"$$cmake_bin" --build "$(WASM_BUILD_DIR)" --parallel 4
 

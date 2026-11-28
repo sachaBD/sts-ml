@@ -43,3 +43,18 @@ source /path/to/emsdk/emsdk_env.sh
 make pages-wasm
 node apps/combat_inspector/wasm/test_wasm.mjs
 ```
+
+To host the worker, put `wasm/worker.js` alongside the generated `gumbel.js` and `gumbel.wasm`.
+Serve `infra/inference/web/runtime.js` alongside the ONNX Runtime Web `ort.wasm.min.js`,
+`ort-wasm-simd-threaded.mjs`, and `ort-wasm-simd-threaded.wasm` from the same runtime release.
+For each exported CPU model directory, serve its graph and external data unchanged, and generate its manifest:
+
+```sh
+.venv/bin/python -m agents.combat.nn.web_model "$MODEL_DIR" > "$MODEL_DIR/web-model.json"
+```
+
+Start the classic worker and send `{id, op: 'load', runtime, model}` with URLs to `runtime.js` and
+`web-model.json` (relative URLs resolve against the worker). Send `{id, op: 'inspect', command}` for
+ordinary `Session` commands. Replies contain the same `id` and either `result` or `error`. Loading a
+new checkpoint resets the C++ inspection session, but reuses the same WASM module. The web adapter
+uses the CPU export's value and policy logits. This worker does not publish or change the existing Pages site.
