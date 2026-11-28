@@ -22,3 +22,32 @@ $PY -m apps.voi_explorer.explorer --recordings "$RECORDINGS" \
 ```
 
 With `--recordings` alone, the explorer can display the saved searches. Supply the same bridge, model, and starts used for recording to rerun search at a saved position or advance a live branch by one action or turn. The analytical scorer is the default; the explorer can also load existing scorer JSONs via `--duel-scorer` or `--sts-scorer`, and the recorder via `--scorer`.
+
+## Static browser explorer
+
+The static build runs the C++ simulator and ONNX Runtime Web in a worker. It runs the same Python/NumPy
+VOI selector through Pyodide, so it needs no Python server or recorded fights. Pick a model and a fight
+preset, optionally edit its Ironclad deck, and select **Start fight**. The preset supplies everything
+except the edited cards; editing clears the bottle indices. Use the analytical scorer. Browser predictions
+use value and policy logits, not the optional native `thinking` output.
+
+Activate Emscripten and build the session with `make voi-wasm`. Obtain the ONNX Runtime Web 1.23.2 `dist`
+directory and a Pyodide release directory with its lockfile, Python standard library, and NumPy wheel
+(tested with Pyodide 0.29.3). The packaging step copies these assets; no CDN is needed at runtime.
+Use CPU ONNX exports with the same encoding and token layout as the WASM build.
+
+```sh
+.venv/bin/python -m apps.voi_explorer.package_web \
+    --out build/voi-wasm/site --wasm build/voi-wasm --ort "$ORT_WEB_DIST" \
+    --pyodide "$PYODIDE_DIR" --starts "$STARTS_JSONL" --model "$MODEL_DIR"
+.venv/bin/python -m apps.voi_explorer.serve_web build/voi-wasm/site
+```
+
+Use multiple `--model` arguments to make multiple checkpoints selectable. The output must be a new
+directory. Serve its contents over HTTP(S), not `file://`.
+
+The preview server sends gzip sidecars when the client accepts them and caches content-versioned assets
+for one year. The HTML revalidates on each visit. If deploying to a different static host, configure
+it to serve precompressed `.gz` sidecars and set `Cache-Control` on `assets-*` paths; the original files
+work without compression. Keep old asset directories available during a rollout if clients may still be
+using the previous page.

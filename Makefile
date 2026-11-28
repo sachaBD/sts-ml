@@ -35,3 +35,10 @@ pages-wasm: ## Compile current simulator, encodings and inspection Session to br
 	emcmake "$$cmake_bin" -S apps/combat_inspector/wasm -B "$(WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
 	"$$cmake_bin" --build "$(WASM_BUILD_DIR)" --parallel 4
 
+
+VOI_WASM_BUILD_DIR ?= build/voi-wasm
+.PHONY: voi-wasm
+voi-wasm: ## Compile the VOI combat session to browser WASM
+	@cmake_bin=$$(command -v cmake); \
+	emcmake "$$cmake_bin" -S apps/voi_combat/wasm -B "$(VOI_WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
+	"$$cmake_bin" --build "$(VOI_WASM_BUILD_DIR)" --parallel 4
