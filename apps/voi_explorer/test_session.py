@@ -36,7 +36,8 @@ class SessionTests(unittest.TestCase):
         step = next(row for row in d.tree.frontier() if row.action_idx == opener)
         s.execute_step(d, step)
         root_edge = d.tree.nodes[0].edges[step.edge_idx]
-        child = d.tree.nodes[root_edge.worlds[step.world]]
+        child_id, = root_edge.children()
+        child = d.tree.nodes[child_id]
 
         def best_response():
             return max(child.edges, key=lambda e: d.tree.edge_value(e, d.belief.mean, {}))
