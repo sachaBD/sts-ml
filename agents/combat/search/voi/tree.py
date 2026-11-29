@@ -14,7 +14,7 @@ class Step:
     edge_idx: int
     action_idx: int
     world: int
-    leaf: int
+    leaf: int | None
     depth: int
     kind: str  # 'expand' or 'sample'
     path: str
@@ -38,7 +38,7 @@ class Edge:
     label: str
     prior: float
     logit_gap: float
-    leaf: int
+    leaf: int | None
     terminal: bool = False
     child: int | None = None
     samples: dict[int, WorldSample] = field(default_factory=dict)
@@ -201,7 +201,7 @@ class SearchTree:
         prior_arr = np.asarray(prior, dtype=float)
         logits_arr = np.asarray(logits, dtype=float)
         top = float(logits_arr[0]) if len(logits_arr) else 0.
-        edges = [Edge(int(ai), str(lbl), float(pr), float(lg - top), int(lf))
+        edges = [Edge(int(ai), str(lbl), float(pr), float(lg - top), lf)
                  for ai, lbl, pr, lg, lf in zip(action_indices, labels, prior_arr, logits_arr, leaves)]
         self.nodes = [Node(0, set(), 0, int(root_turn), -1, state_key, 'Root', float(value),
                            float(prior_sd), prior_arr, logits_arr,
@@ -283,13 +283,13 @@ class SearchTree:
         if terminal or not len(child_labels):
             if terminal_leaf is None:
                 terminal_leaf = step.leaf
-            self._record_outcome(step, chance, value, terminal_leaf=int(terminal_leaf), exact=terminal)
+            self._record_outcome(step, chance, value, terminal_leaf=terminal_leaf, exact=terminal)
             return None
         cid = len(self.nodes)
         prior_arr = np.asarray(child_prior, dtype=float)
         logits_arr = np.asarray(child_logits, dtype=float)
         top = float(logits_arr[0])
-        edges = [Edge(int(ai), str(lbl), float(pr), float(lg - top), int(lf))
+        edges = [Edge(int(ai), str(lbl), float(pr), float(lg - top), lf)
                  for ai, lbl, pr, lg, lf in zip(action_indices, child_labels, prior_arr, logits_arr, child_leaves)]
         child_world = int(step.world) if (chance or parent.world >= 0) else -1
         self.nodes.append(Node(

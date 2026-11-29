@@ -2,8 +2,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from agents.combat.search.voi.backup import BackupConfig
-
 from . import benchmark
 from .report import summarize
 
@@ -22,38 +20,32 @@ class CombatBenchmarkTests(unittest.TestCase):
     def test_voi_probe_can_change_the_committed_move(self):
         start = {'seed': 12}
         root = {'value': .5, 'logits': [0., -.1]}
-        probe = {'value': 0., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
+        probe = {'value': 1., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
         result = {'win': True, 'requests': 1, 'gpu_requests': 0, 'capped': False}
         with patch.object(benchmark, 'exchange', side_effect=[root, probe, result]) as exchange:
             arm = benchmark.play(None, start, price=0., cap=1)
         self.assertEqual([call.args[1] for call in exchange.call_args_list], [
-            start, {'step': {'node': 0, 'action': 0, 'world': 0}}, {'play': 1},
+            start, {'step': {'node': 0, 'action': 1, 'world': 0}}, {'play': 1},
         ])
         self.assertEqual(arm['switches'], 1)
         self.assertEqual(arm['probes'], 1)
         self.assertEqual(arm['probe_requests'], 0)
+        self.assertEqual(arm['selector'], 'correlated')
 
-    def test_backup_arm_changes_only_final_move_on_the_same_snapshot(self):
+    def test_stateless_selector_restarts_at_each_real_decision(self):
         start = {'seed': 12}
-        root = {'value': .5, 'logits': [0., -.02]}
-        probe = {'value': 0., 'chance': True, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
-        result = {'win': True, 'requests': 1, 'gpu_requests': 0, 'capped': False}
-        runs = []
-        for use_backup in (False, True):
-            with patch.object(benchmark, 'exchange', side_effect=[root, probe, result]) as exchange:
-                arm = benchmark.play(None, start, price=0., cap=1,
-                                     backup_config=BackupConfig(chance_prior_count=1000.),
-                                     use_backup=use_backup)
-            runs.append(([c.args[1] for c in exchange.call_args_list], arm))
-        (belief, belief_arm), (stateless, stateless_arm) = runs
-        self.assertEqual(belief[:-1], stateless[:-1])
-        self.assertNotEqual(belief[-1], stateless[-1])
-        self.assertEqual(belief_arm['root_value_delta_sum'], stateless_arm['root_value_delta_sum'])
-        self.assertEqual(belief_arm['disagreements'], stateless_arm['disagreements'])
+        root = {'value': .5, 'logits': [0., -.1]}
+        probe = {'value': 0., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
+        result = {'win': True, 'requests': 2, 'gpu_requests': 0, 'capped': False}
+        with patch.object(benchmark, 'exchange', side_effect=[root, probe, root, probe, result]) as exchange:
+            arm = benchmark.play(None, start, price=0., cap=1)
+        first, second = (c.args[1] for c in exchange.call_args_list[1::2])
+        self.assertEqual(first, second)
+        self.assertEqual(arm['probes'], 2)
 
     def test_shard_keeps_all_starts_and_operating_points_paired(self):
         args = SimpleNamespace(gpu=False, adaptive_scale=False, scorer=None, bridge='bridge',
-                               model='model', cap=2, prices=[0., .001], backup_chance_prior_count=7.)
+                               model='model', cap=2, prices=[0., .001], observation_model=None, legacy_selector=False, compare_legacy=True)
         starts = [dict(fight_id=str(i), start=dict(encounter=i)) for i in range(3)]
         with patch.object(benchmark.subprocess, 'Popen') as popen, patch.object(benchmark, 'play') as play:
             popen.return_value.__enter__.return_value.wait.return_value = 0
