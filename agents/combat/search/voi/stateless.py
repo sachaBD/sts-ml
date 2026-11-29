@@ -1,19 +1,17 @@
 """Record one real decision's evidence; reconstruct search prices on demand."""
 from .backup import BackupConfig, estimate_tree
-from .probe_forecast import CorrelatedForecast, Forecast, LocalForecast
+from .probe_forecast import ProbeForecast
 from .probe_pricing import buy_eval, price_evals
-from .priors import DEFAULT_INITIAL_SD_CAP, DEFAULT_PROBE_SD, DEFAULT_SHORTLIST, node_priors
+from .priors import DEFAULT_INITIAL_SD_CAP, DEFAULT_SHORTLIST, node_priors
 from .tree import DEFAULT_MAX_WORLDS, SearchTree
 
 
 class StatelessDecision:
-    def __init__(self, root, *, config=BackupConfig(), forecast: Forecast | None = None,
+    def __init__(self, root, *, config=BackupConfig(), thinking_weights=(),
                  shortlist=DEFAULT_SHORTLIST, initial_sd_cap=DEFAULT_INITIAL_SD_CAP,
                  max_worlds=DEFAULT_MAX_WORLDS, max_depth=8, sim_ref=None):
         self.config = config
-        if forecast is None:
-            forecast = CorrelatedForecast() if config.observation_model else LocalForecast(DEFAULT_PROBE_SD)
-        self.forecast = forecast
+        self.forecast = ProbeForecast(thinking_weights)
         self.shortlist = shortlist
         self.initial_sd_cap = initial_sd_cap
         value = float(root['value'])

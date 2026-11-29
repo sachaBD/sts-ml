@@ -12,14 +12,11 @@ from .tree import Edge, Node, SearchTree, Step, WorldSample
 @dataclass(frozen=True)
 class BackupConfig:
     prior_scale: float = .03
-    chance_prior_count: float = 7.
-    observation_model: ObservationModel | None = None
+    observation_model: ObservationModel = ObservationModel()
 
     def __post_init__(self):
         if not isfinite(self.prior_scale) or self.prior_scale < 0:
             raise ValueError('prior scale must be finite and nonnegative')
-        if not isfinite(self.chance_prior_count) or self.chance_prior_count < 0:
-            raise ValueError('chance prior count must be finite and nonnegative')
 
 
 @dataclass(frozen=True)
@@ -41,25 +38,6 @@ class TreeEstimate:
 def action_value_prior(state_value: float, logit_gap: float, prior_scale: float) -> float:
     """Anchor an action at the NN state value, discounted by its logit gap from the leader."""
     return probability(state_value + prior_scale * logit_gap)
-
-
-def shrink_chance_mean(prior_mean: float, outcomes: Sequence[float], prior_count: float) -> float:
-    """Estimate the mean outcome, counting the prior as `prior_count` samples."""
-    return (prior_count * prior_mean + fsum(outcomes)) / (prior_count + len(outcomes))
-
-
-def _estimate_action(state_value: float, edge: Edge, children: Mapping[int, NodeEstimate],
-                     config: BackupConfig) -> float:
-    """Use a deterministic result directly; average sampled outcomes against the action prior."""
-    if edge.child is not None:
-        return children[edge.child].value
-    if edge.outcome_value is not None:
-        return edge.outcome_value
-    prior = action_value_prior(state_value, edge.logit_gap, config.prior_scale)
-    if not edge.samples:
-        return prior
-    outcomes = tuple(continuation_value(s.value, s.child, children) for s in edge.samples.values())
-    return shrink_chance_mean(prior, outcomes, config.chance_prior_count)
 
 
 def continuation_value(value: float, child: int | None, children: Mapping[int, NodeEstimate]) -> float:
@@ -87,10 +65,6 @@ def action_evidence(edge: Edge, children: Mapping[int, NodeEstimate], raw_values
 def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, NodeEstimate],
                    raw_values: Sequence[float], config: BackupConfig) -> NodeEstimate:
     model = config.observation_model
-    if model is None:
-        values = tuple(_estimate_action(node.value, edge, children, config) for edge in edges)
-        return NodeEstimate(max(values, default=node.value), values)
-
     anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
                     for edge in edges)
     evidence = tuple(action_evidence(edge, children, raw_values, model) for edge in edges)

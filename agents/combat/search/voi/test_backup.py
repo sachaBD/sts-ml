@@ -1,6 +1,6 @@
 import unittest
 
-from .backup import BackupConfig, estimate_tree
+from .backup import estimate_tree
 from .table import DecisionTable
 
 
@@ -21,7 +21,7 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result.root_values, tuple(sorted(result.root_values, reverse=True)))
         self.assertTrue(all(0 <= q <= 1 for q in result.root_values))
 
-    def test_exact_deterministic_outcome_replaces_prior_through_a_chain(self):
+    def test_exact_deterministic_outcome_propagates_through_a_chain(self):
         for value in (0., 1.):
             with self.subTest(value=value):
                 table = decision(logits=(0.,))
@@ -30,7 +30,8 @@ class BackupTests(unittest.TestCase):
                 probe(table, node=1, value=value, chance=False, terminal=True)
                 after = estimate_tree(table.tree)
                 self.assertTrue(table.tree.nodes[1].edges[0].exact)
-                self.assertTrue(all(n.value == value for n in after.nodes))
+                self.assertEqual(after.nodes[1].value, value)
+                self.assertLess(abs(after.nodes[0].value - value), abs(before.nodes[0].value - value))
                 self.assertNotEqual(after.root_values, before.root_values)
                 self.assertEqual(after, estimate_tree(table.clone().tree))
 
@@ -50,7 +51,7 @@ class BackupTests(unittest.TestCase):
                 edge = table.tree.nodes[node].edges[0]
                 self.assertFalse(edge.exact)
                 self.assertIsNone(edge.child)
-                self.assertEqual(estimate_tree(table.tree).nodes[node].action_values[0], .61)
+                self.assertLessEqual(estimate_tree(table.tree).nodes[node].action_values[0], .61)
 
     def test_sample_without_a_continuation_preserves_its_raw_bootstrap(self):
         table = decision(value=.5)
@@ -63,15 +64,14 @@ class BackupTests(unittest.TestCase):
 
     def test_shared_continuation_is_independent_of_discovery_order(self):
         def run(order):
-            table = decision(logits=(1., .8, -1.))
+            table = decision(logits=(1., .8, 1.))
             for action in order:
                 probe(table, action, value=.51, chance=False, state_key='shared',
                       actions=('x', 'y'), logits=(1., 0.))
             probe(table, node=1, value=0., terminal=True, chance=False)
             self.assertEqual(table.tree.nodes[1].parents, {0})
             result = estimate_tree(table.tree)
-            self.assertEqual(result.root_values[0], result.root_values[2])
-            self.assertEqual(result.root_values[0], result.nodes[1].value)
+            self.assertEqual(result.root_values[0], result.root_values[1])
             return result
 
         self.assertEqual(run((0, 2)), run((2, 0)))
@@ -82,7 +82,7 @@ class BackupTests(unittest.TestCase):
             for result in outcomes:
                 probe(table, value=result, terminal=True, chance=True)
             self.assertTrue(all(s.exact for s in table.tree.nodes[0].edges[0].samples.values()))
-            return estimate_tree(table.tree, BackupConfig(chance_prior_count=4.)).root_values[0]
+            return estimate_tree(table.tree).root_values[0]
 
         loss, win = run(1, (0.,)), run(1, (1.,))
         self.assertLess(0., loss)

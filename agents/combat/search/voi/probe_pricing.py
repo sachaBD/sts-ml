@@ -17,27 +17,16 @@ class EvalPrice:
 
 def forecast_context(tree: SearchTree, step: Step, base: TreeEstimate, config: BackupConfig) -> EvalContext:
     node = tree.nodes[step.node_id]
-    edge = node.edges[step.edge_idx]
-    estimate = base.nodes[node.id]
-    action_value = estimate.action_values[step.edge_idx]
-    worlds = tuple(sample.value if sample.child is None else base.nodes[sample.child].value
-                   for sample in edge.samples.values())
     model = config.observation_model
-    latent = estimate.latent_values[step.edge_idx] if model else None
-    if step.kind == 'sample':
-        chance_probability = 1.
-    elif model and node.world < 0:
-        chance_probability = model.unknown_chance_probability
-    else:
-        chance_probability = 0.
+    latent = base.nodes[node.id].latent_values[step.edge_idx]
+    chance_probability = (1. if step.kind == 'sample' else
+                          model.unknown_chance_probability if node.world < 0 else 0.)
     return EvalContext(
-        kind=step.kind, state_value=node.value, edge_value=action_value, edge_prior=edge.prior,
-        local_gap=estimate.value - action_value, thinking=node.thinking, spent_at_node=node.spent,
-        prior_sd=node.prior_sd, world_values=worlds,
-        signal_mean=latent.mean if latent else None,
-        signal_sd=sqrt(latent.variance + model.nn_sd**2) if latent else 0.,
-        chance_probability=chance_probability, world_sd=model.world_sd if model else 0.,
-        logit_gap=edge.logit_gap, depth=step.depth,
+        signal_mean=latent.mean,
+        signal_sd=sqrt(latent.variance + model.nn_sd**2),
+        chance_probability=chance_probability,
+        world_sd=model.world_sd,
+        thinking=node.thinking,
     )
 
 
@@ -66,8 +55,7 @@ def price_probe(tree: SearchTree, config: BackupConfig, base: TreeEstimate,
                 step: Step, forecast: Forecast) -> EvalPrice:
     context = forecast_context(tree, step, base, config)
     results = tuple(forecast(context))
-    expected_observation = context.edge_value if context.signal_mean is None else context.signal_mean
-    validate_forecast(results, expected_observation)
+    validate_forecast(results, context.signal_mean)
     uplift = expected_root_uplift(tree, config, base, step, results)
     return EvalPrice(step, context, uplift if uplift > 1e-15 else 0.)
 
