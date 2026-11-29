@@ -86,3 +86,5 @@ add_subdirectory(agents/combat/player)
 
 add_subdirectory(apps/combat_inspector)
 add_subdirectory(apps/voi_combat)
+
+add_subdirectory(apps/thinking_eval)
