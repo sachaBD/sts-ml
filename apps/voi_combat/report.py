@@ -6,50 +6,79 @@ from pathlib import Path
 import numpy as np
 
 
-def summarize(rows):
+def arm_key(arm):
+    return arm['price'], arm.get('backup', 'belief')
+
+
+def paired_points(rows):
+    """Require every fight to contain the same ordered arms and their references."""
     ids = [r['fight_id'] for r in rows]
     if len(ids) != len(set(ids)) or not ids:
         raise ValueError('expected distinct, nonempty fights')
-    def key(arm):
-        return arm['price'], arm.get('backup', 'belief')
-
-    points = [key(a) for a in rows[0]['arms']]
+    points = [arm_key(a) for a in rows[0]['arms']]
     if (len(points) < 2 or points[0] != (None, 'belief') or any(p is None for p, _ in points[1:])
             or len(set(points)) != len(points)
             or any(b not in ('belief', 'stateless') or (p, 'belief') not in points for p, b in points)
-            or any([key(a) for a in r['arms']] != points for r in rows)):
+            or any([arm_key(a) for a in r['arms']] != points for r in rows)):
         raise ValueError('unpaired operating points')
+    return points
+
+
+def bootstrap_win_counts(wins, encounters, *, draws=4000, seed=120):
+    """Resample paired outcomes within each encounter, using the same starts for every arm."""
+    rng = np.random.default_rng(seed)
+    counts = np.zeros((draws, wins.shape[1]))
+    for encounter in np.unique(encounters):
+        outcomes = wins[encounters == encounter]
+        indices = rng.integers(len(outcomes), size=(draws, len(outcomes)))
+        counts += outcomes[indices].sum(axis=1)
+    return counts
+
+
+def arm_diagnostics(arms, reference_policy):
+    """Include optional diagnostics without requiring them in older journals."""
+    diagnostics = {}
+    if 'elapsed_seconds' in arms[0]:
+        diagnostics.update(mean_elapsed_seconds=np.mean([a['elapsed_seconds'] for a in arms]),
+                           probe_caps=sum(a['probe_caps'] for a in arms))
+    if 'backup' in arms[0]:
+        decisions = sum(a['decisions'] for a in arms)
+        value_delta = sum(a['root_value_delta_sum'] for a in arms)
+        diagnostics.update(backup=arms[0]['backup'], compared_to=reference_policy,
+                           decisions=decisions, disagreements=sum(a['disagreements'] for a in arms),
+                           nested_rolls=sum(a['nested_rolls'] for a in arms),
+                           mean_root_value_delta=value_delta / decisions if decisions else None)
+    return diagnostics
+
+
+def summarize_pair(arms, reference, bootstrap_win_deltas):
+    """Summarize one operating point against its paired reference arm."""
+    price = arms[0]['price']
+    n = len(arms)
+    wins = sum(a['win'] for a in arms)
+    wins_delta = wins - sum(a['win'] for a in reference)
+    mean_requests = np.mean([a['requests'] for a in arms])
+    reference_requests = np.mean([a['requests'] for a in reference])
+    reference_policy = 'greedy_network' if reference[0]['price'] is None else 'belief'
+    return dict(policy='greedy_network' if price is None else 'voi', price=price,
+                fights=n, wins=wins, win_rate=wins / n, win_rate_delta=wins_delta / n,
+                paired_bootstrap_95=np.quantile(bootstrap_win_deltas / n, [.025, .975]).tolist(),
+                mean_requests=mean_requests, mean_request_delta=mean_requests - reference_requests,
+                mean_probes=np.mean([a['probes'] for a in arms]), capped=sum(a['capped'] for a in arms),
+                **arm_diagnostics(arms, reference_policy))
+
+
+def summarize(rows):
+    points = paired_points(rows)
+    arms_by_point = dict(zip(points, zip(*(r['arms'] for r in rows))))
     wins = np.array([[a['win'] for a in r['arms']] for r in rows], dtype=int)
-    boss = np.array([r['encounter'] for r in rows])
-    rng = np.random.default_rng(120)
-    counts = np.zeros((4000, len(points)))
-    for k in np.unique(boss):
-        w = wins[boss == k]
-        counts += w[rng.integers(len(w), size=(len(counts), len(w)))].sum(axis=1)
-    for j, (price, backup) in enumerate(points):
-        ref = points.index((price, 'belief')) if backup == 'stateless' else 0
-        arms = [r['arms'][j] for r in rows]
-        mean_requests = np.mean([a['requests'] for a in arms])
-        baseline_requests = np.mean([r['arms'][ref]['requests'] for r in rows])
-        diagnostics = {}
-        if 'elapsed_seconds' in arms[0]:
-            diagnostics.update(mean_elapsed_seconds=np.mean([a['elapsed_seconds'] for a in arms]),
-                               probe_caps=sum(a['probe_caps'] for a in arms))
-        if 'backup' in arms[0]:
-            decisions = sum(a['decisions'] for a in arms)
-            diagnostics.update(backup=backup, compared_to='belief' if ref else 'greedy_network',
-                               decisions=decisions, disagreements=sum(a['disagreements'] for a in arms),
-                               nested_rolls=sum(a['nested_rolls'] for a in arms),
-                               mean_root_value_delta=(sum(a['root_value_delta_sum'] for a in arms) / decisions
-                                                      if decisions else None))
-        yield dict(policy='greedy_network' if price is None else 'voi', price=price,
-                   fights=len(ids), wins=int(wins[:, j].sum()), win_rate=wins[:, j].mean(),
-                   win_rate_delta=(wins[:, j] - wins[:, ref]).mean(),
-                   paired_bootstrap_95=np.quantile((counts[:, j] - counts[:, ref]) / len(ids),
-                                                   [.025, .975]).tolist(),
-                   mean_requests=mean_requests, mean_request_delta=mean_requests - baseline_requests,
-                   mean_probes=np.mean([a['probes'] for a in arms]), capped=sum(a['capped'] for a in arms),
-                   **diagnostics)
+    counts = bootstrap_win_counts(wins, np.array([r['encounter'] for r in rows]))
+    counts_by_point = dict(zip(points, counts.T))
+    for price, backup in points:
+        point = price, backup
+        reference = (price, 'belief') if backup == 'stateless' else points[0]
+        yield summarize_pair(arms_by_point[point], arms_by_point[reference],
+                             counts_by_point[point] - counts_by_point[reference])
 
 
 if __name__ == '__main__':
