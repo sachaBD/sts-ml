@@ -54,11 +54,11 @@ def compare_backups(table: DecisionTable, config: BackupConfig) -> BackupCompari
     )
 
 
-def probe_frontier(proc, table, price, budget, *, continue_fraction=1.):
+def probe_frontier(proc, table, price, budget):
     """Run the existing selector, returning probe count and actual NN requests."""
     requests = 0
     for spent in range(budget):
-        chosen = table.select(price * continue_fraction if spent else price, budget - spent)
+        chosen = table.select(price, budget - spent)
         if chosen is None:
             return spent, requests
         parent_slot = int(table.tree.nodes[chosen.node_id].sim_ref)
@@ -80,8 +80,8 @@ def probe_frontier(proc, table, price, budget, *, continue_fraction=1.):
     return budget, requests
 
 
-def decide(proc, table, price, budget, backup_config, use_backup, *, continue_fraction=1.) -> DecisionResult:
-    probes, requests = probe_frontier(proc, table, price, budget, continue_fraction=continue_fraction)
+def decide(proc, table, price, budget, backup_config, use_backup) -> DecisionResult:
+    probes, requests = probe_frontier(proc, table, price, budget)
     comparison = None if backup_config is None else compare_backups(table, backup_config)
     if comparison is None:
         move = table.best_move()
@@ -120,10 +120,8 @@ def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, 
         if selector == 'legacy':
             table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
         else:
-            table = StatelessDecision(state, sim_ref=0, config=model_config or BackupConfig(), forecast=forecast,
-                                      chance_lookahead=selector == 'chance_lookahead')
-        decision = decide(proc, table, price, budget, config, use_backup,
-                          continue_fraction=.5 if selector == 'hysteresis' else 1.)
+            table = StatelessDecision(state, sim_ref=0, config=model_config or BackupConfig(), forecast=forecast)
+        decision = decide(proc, table, price, budget, config, use_backup)
         decisions.append(decision)
         state = exchange(proc, {'play': decision.move})
     return dict(policy='greedy_network' if greedy else 'voi', price=price,
@@ -174,10 +172,8 @@ def shard(task):
                 if getattr(args, 'compare_legacy', False) and all(arm.get('selector') != 'legacy' for arm in arms):
                     arms.extend(play(proc, row['start'], price, args.cap, selector='legacy') for price in args.prices)
                 if model_path is not None:
-                    selectors = ('correlated', 'hysteresis', 'chance_lookahead') if getattr(args, 'compare_myopia', False) else ('correlated',)
                     arms.extend(play(proc, row['start'], price, args.cap, model_config=model_config,
-                                     forecast=forecast, selector=selector)
-                                for price in args.prices for selector in selectors)
+                                     forecast=forecast, selector='correlated') for price in args.prices)
                 results.append(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
                                     adaptive_scale=args.adaptive_scale,
                                 backup_chance_prior_count=args.backup_chance_prior_count,
@@ -199,7 +195,6 @@ def main():
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--legacy-selector', action='store_true', help='use the previous belief-based selector')
     parser.add_argument('--compare-legacy', action='store_true', help='add paired legacy selector arms')
-    parser.add_argument('--compare-myopia', action='store_true', help='pair chance lookahead and hysteresis against strict λ')
     parser.add_argument('--observation-model', type=Path,
                         help='JSON parameters for an additional paired correlated one-eval arm')
     parser.add_argument('--scorer', type=Path)
@@ -208,8 +203,6 @@ def main():
                         help='add a stateless final-move arm at each price, using this prior count')
     parser.add_argument('--gpu', action='store_true', help='TensorRT with CPU overflow; use the full checkpoint')
     args = parser.parse_args()
-    if args.compare_myopia and args.observation_model is None:
-        parser.error('--compare-myopia requires --observation-model')
     if args.backup_chance_prior_count is not None:
         try:
             BackupConfig(chance_prior_count=args.backup_chance_prior_count)
