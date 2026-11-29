@@ -97,20 +97,23 @@ class Belief:
         b.log_weights = self.log_weights.copy()
         return b
 
-    def spawn_bounded_child(self, base_index, delta_mean, target_var, state_correlation=DEFAULT_STATE_CORRELATION):
-        """Append child leaf with exact marginal variance target_var (never growing with depth)."""
-        gamma, local_var = decompose_child_variance(self.cov[base_index, base_index], target_var, state_correlation)
+    def append_leaf(self, mean, variance, cross_cov=0.):
         idx = len(self.mean)
-        self.mean = np.append(self.mean, self.mean[base_index] + float(delta_mean))
-        n = len(self.mean)
-        expanded = np.zeros((n, n), dtype=float)
+        self.mean = np.append(self.mean, mean)
+        expanded = np.empty((idx + 1, idx + 1), dtype=float)
         expanded[:idx, :idx] = self.cov
-        col = gamma * self.cov[:, base_index]
-        expanded[:idx, idx] = col
-        expanded[idx, :idx] = col
-        expanded[idx, idx] = gamma**2 * self.cov[base_index, base_index] + local_var
+        expanded[:idx, idx] = cross_cov
+        expanded[idx, :idx] = cross_cov
+        expanded[idx, idx] = variance
         self.cov = expanded
         return idx
+
+    def spawn_bounded_child(self, base_index, delta_mean, target_var, state_correlation=DEFAULT_STATE_CORRELATION):
+        """Append child leaf with exact marginal variance target_var (never growing with depth)."""
+        parent_var = self.cov[base_index, base_index]
+        gamma, local_var = decompose_child_variance(parent_var, target_var, state_correlation)
+        return self.append_leaf(self.mean[base_index] + float(delta_mean),
+                                gamma**2 * parent_var + local_var, gamma * self.cov[:, base_index])
 
     def prediction(self, m):
         h = m.h if len(m.h) == len(self.mean) else np.pad(m.h, (0, len(self.mean) - len(m.h)))
@@ -301,12 +304,9 @@ class DecisionTable:
 
         existing_id, is_cycle = self.tree.find_transposition(step.node_id, chance, step.world, state_key)
         has_children = not terminal and not is_cycle and len(logits) > 0
-        if has_children and existing_id is None:
-            order, pi_c, short_logits, adv_c, sd_child, excluded_c = node_priors(
-                value, logits, self.shortlist, self.prior_scale, self.initial_sd_cap)
-            short_labels = [actions[int(i)] for i in order]
-        else:
-            sd_child, excluded_c = 0., 0.
+        if not is_chance_edge and existing_id is not None and not is_cycle:
+            self.tree.link_existing(step, chance, value, existing_id)
+            return float(value), predicted
 
         if is_chance_edge:
             if step.world >= 0:
@@ -326,26 +326,27 @@ class DecisionTable:
                     step.leaf, float(value) - self.belief.mean[step.leaf], 0.)
                 self.tree.add_child(step, chance, turn, value, 0., terminal=True, terminal_leaf=term_leaf)
                 return float(value), predicted
-            w_base = self.belief.spawn_bounded_child(
-                step.leaf, float(value) - self.belief.mean[step.leaf], sd_child**2, DEFAULT_STATE_CORRELATION)
-            child_leaves = [
-                self.belief.spawn_bounded_child(w_base, dm, sd_child**2, DEFAULT_STATE_CORRELATION)
-                for dm in adv_c
-            ]
-        else:
+        elif not (has_children and state_key is not None):
             m = self.measurement_for(step, terminal=terminal, chance=bool(chance))
             self.belief.observe(m, float(value))
-            if existing_id is not None and not is_cycle:
-                self.tree.link_existing(step, chance, value, existing_id)
-                return float(value), predicted
             if not has_children:
                 self.belief.mean[step.leaf] = float(value)
                 self.tree.add_child(step, chance, turn, value, 0., terminal=True)
                 return float(value), predicted
-            child_leaves = [
-                self.belief.spawn_bounded_child(step.leaf, dm, sd_child**2, DEFAULT_STATE_CORRELATION)
-                for dm in adv_c
-            ]
+
+        order, pi_c, short_logits, adv_c, sd_child, excluded_c = node_priors(
+            value, logits, self.shortlist, self.prior_scale, self.initial_sd_cap)
+        short_labels = [actions[int(i)] for i in order]
+        if state_key is not None:
+            # A keyed continuation owns one value prior, not a posterior inherited from its first path.
+            base = self.belief.append_leaf(float(value), sd_child**2)
+            innovation = 0.  # No state-level residual against an incoming path.
+        elif is_chance_edge:
+            base = self.belief.spawn_bounded_child(
+                step.leaf, float(value) - self.belief.mean[step.leaf], sd_child**2)
+        else:
+            base = step.leaf
+        child_leaves = [self.belief.spawn_bounded_child(base, dm, sd_child**2) for dm in adv_c]
 
         self.tree.add_child(
             step, chance, turn, value, sd_child, order, short_labels,

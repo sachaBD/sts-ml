@@ -9,7 +9,7 @@ from .scorer import (
     CONT_FEATURE_NAMES, DEFAULT_SCORER, IMM_FEATURE_NAMES, RowScorer,
     extract_row_features, fit_ridge_head, thinking_window_gain,
 )
-from .table import Belief, DecisionTable, Measurement, node_priors, prior_action_sd
+from .table import Belief, DecisionTable, Measurement, adaptive_belief, node_priors, prior_action_sd
 from .tree import envelope_at, root_flip_probability
 
 
@@ -77,10 +77,10 @@ class VoiTests(unittest.TestCase):
         table = DecisionTable({'value': .22, 'logits': [1.0, .9], 'actions': ['Bomb', 'Apparition'], 'key': 'root'})
         s1 = next(s for s in table.tree.frontier() if s.path == 'Bomb')
         table.observe_step(s1, value=.28, chance=False, state_key='after_bomb',
-                           actions=['Apparition', 'Strike'], logits=[1.0, .0])
+                           actions=['Apparition'], logits=[1.0])
         s2 = next(s for s in table.tree.frontier() if s.path == 'Apparition')
         table.observe_step(s2, value=.23, chance=False, state_key='after_app',
-                           actions=['Bomb', 'Strike'], logits=[1.0, .0])
+                           actions=['Bomb'], logits=[1.0])
         s_ab = next(s for s in table.tree.frontier() if s.path == 'Apparition → Bomb')
         table.observe_step(s_ab, value=.20, chance=False, state_key='both_played',
                            actions=['Clothesline', 'End turn'], logits=[1.0, .5])
@@ -96,6 +96,53 @@ class VoiTests(unittest.TestCase):
         shared_nid = shared_child['node_id']
         self.assertEqual(len(table.tree.ancestors(shared_nid)), len(set(table.tree.ancestors(shared_nid))))
         self.assertEqual(table.tree.root_reach(shared_nid), (0, 1))
+
+    def test_deterministic_transposition_is_independent_of_discovery_order(self):
+        def replay(first, second):
+            table = DecisionTable(dict(value=.5, logits=[1., .8, -1.], actions=['A', 'B', 'C']),
+                                  belief_factory=adaptive_belief)
+
+            def reveal(action):
+                step = next(s for s in table.tree.frontier() if s.node_id == 0 and s.action_idx == action)
+                table.observe_step(step, value=.51, chance=False, state_key='shared',
+                                   actions=['x', 'y'], logits=[1., 0.])
+
+            reveal(first)
+            before = table.belief.clone()
+            reveal(second)
+            return table, before
+
+        forward, forward_before = replay(0, 2)
+        reverse, reverse_before = replay(2, 0)
+        np.testing.assert_allclose(forward.root_values(), reverse.root_values())
+        self.assertEqual(forward.best_move(), reverse.best_move())
+        x = [next(s for s in table.tree.frontier() if s.node_id != 0 and s.action_idx == 0)
+             for table in (forward, reverse)]
+        for table, before in ((forward, forward_before), (reverse, reverse_before)):
+            for attr in ('mean', 'cov', 'log_weights'):
+                np.testing.assert_array_equal(getattr(table.belief, attr), getattr(before, attr))
+        for a, b in zip(forward.step_prediction(x[0]), reverse.step_prediction(x[1])):
+            np.testing.assert_allclose(a, b)
+        for table, step in zip((forward, reverse), x):
+            table.observe_step(step, value=.3, chance=False, terminal=True)
+        np.testing.assert_allclose(forward.root_values(), reverse.root_values())
+        self.assertEqual(forward.best_move(), reverse.best_move())
+
+    def test_single_parent_keyed_child_keeps_sibling_updates_local(self):
+        table = DecisionTable(dict(value=.5, logits=[1., .8], actions=['A', 'B']))
+        a, b = table.tree.frontier()
+        untouched = table.step_prediction(b)
+        value = .65
+        table.observe_step(a, value=value, chance=False, state_key='after_A',
+                           actions=['x', 'y'], logits=[1., 0.])
+        self.assertAlmostEqual(table.root_values()[0], value)
+        x, y, b = table.tree.frontier()
+        y_before = table.step_prediction(y)[0]
+        table.observe_step(x, value=.9, chance=False, terminal=True)
+        self.assertGreater(table.step_prediction(y)[0], y_before)
+        after = table.step_prediction(b)
+        np.testing.assert_array_equal(after[:2], untouched[:2])
+        self.assertAlmostEqual(table.root_values()[0], .9)
 
     def test_chance_samples_link_only_within_the_same_world_and_clone_independently(self):
         table = DecisionTable({'value': .5, 'logits': [1., 0.], 'actions': ['Roll', 'Reroll']})
