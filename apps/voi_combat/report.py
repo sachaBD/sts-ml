@@ -18,19 +18,20 @@ def paired_points(rows):
     points = [arm_key(a) for a in rows[0]['arms']]
     if (len(points) < 2 or points[0] != (None, 'belief') or any(p is None for p, _ in points[1:])
             or len(set(points)) != len(points)
-            or any(b not in ('belief', 'stateless', 'one_eval', 'correlated', 'legacy') for _, b in points)
+            or any(b not in ('belief', 'stateless', 'one_eval', 'correlated', 'legacy', 'chance_lookahead', 'hysteresis') for _, b in points)
+            or any(b in ('chance_lookahead', 'hysteresis') and (p, 'correlated') not in points for p, b in points)
             or any(b == 'stateless' and (p, 'belief') not in points for p, b in points)
             or any([arm_key(a) for a in r['arms']] != points for r in rows)):
         raise ValueError('unpaired operating points')
     return points
 
 
-def bootstrap_win_counts(wins, encounters, *, draws=4000, seed=120):
+def bootstrap_totals(values, encounters, *, draws=4000, seed=120):
     """Resample paired outcomes within each encounter, using the same starts for every arm."""
     rng = np.random.default_rng(seed)
-    counts = np.zeros((draws, wins.shape[1]))
+    counts = np.zeros((draws, values.shape[1]))
     for encounter in np.unique(encounters):
-        outcomes = wins[encounters == encounter]
+        outcomes = values[encounters == encounter]
         indices = rng.integers(len(outcomes), size=(draws, len(outcomes)))
         counts += outcomes[indices].sum(axis=1)
     return counts
@@ -75,16 +76,29 @@ def summarize(rows):
     points = paired_points(rows)
     arms_by_point = dict(zip(points, zip(*(r['arms'] for r in rows))))
     wins = np.array([[a['win'] for a in r['arms']] for r in rows], dtype=int)
-    counts = bootstrap_win_counts(wins, np.array([r['encounter'] for r in rows]))
-    counts_by_point = dict(zip(points, counts.T))
+    encounters = np.array([r['encounter'] for r in rows])
+    counts_by_point = dict(zip(points, bootstrap_totals(wins, encounters).T))
+    probes = np.array([[a['probes'] for a in r['arms']] for r in rows])
+    probes_by_point = dict(zip(points, probes.T))
+    probe_totals = dict(zip(points, bootstrap_totals(probes, encounters).T))
     for price, backup in points:
         point = price, backup
         reference = (price, 'belief') if backup == 'stateless' else points[0]
+        if backup in ('chance_lookahead', 'hysteresis'):
+            reference = (price, 'correlated')
         if backup == 'correlated':
             reference = next(((price, selector) for selector in ('one_eval', 'legacy', 'belief')
                               if (price, selector) in arms_by_point), points[0])
-        yield summarize_pair(arms_by_point[point], arms_by_point[reference],
-                             counts_by_point[point] - counts_by_point[reference])
+        win_deltas = counts_by_point[point] - counts_by_point[reference]
+        result = summarize_pair(arms_by_point[point], arms_by_point[reference], win_deltas)
+        if backup in ('chance_lookahead', 'hysteresis'):
+            probe_delta = probes_by_point[point] - probes_by_point[reference]
+            net_totals = win_deltas - price * (probe_totals[point] - probe_totals[reference])
+            result.update(mean_probe_delta=probe_delta.mean(),
+                          net_win_rate_delta=result['win_rate_delta'] - price * probe_delta.mean(),
+                          paired_net_bootstrap_95=np.quantile(net_totals / len(rows), [.025, .975]).tolist())
+        yield result
+
 
 
 if __name__ == '__main__':

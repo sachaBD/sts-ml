@@ -90,6 +90,18 @@ class CombatBenchmarkTests(unittest.TestCase):
         self.assertEqual(stateless['paired_bootstrap_95'], [1., 1.])
         self.assertEqual(stateless['mean_request_delta'], 1.)
 
+    def test_myopia_report_charges_both_runs_at_same_price(self):
+        rows = [dict(fight_id='a', encounter=1, arms=[
+            dict(price=None, win=False, requests=1, probes=0, capped=False),
+            dict(price=.01, selector='correlated', win=True, requests=4, probes=2, capped=False),
+            dict(price=.01, selector='chance_lookahead', win=True, requests=5, probes=5, capped=False),
+        ])]
+        _, _, result = summarize(rows)
+        self.assertEqual(result['reference'], 'correlated')
+        self.assertEqual(result['mean_probe_delta'], 3)
+        self.assertEqual(result['net_win_rate_delta'], -.03)
+        self.assertEqual(result['paired_net_bootstrap_95'], [-.03, -.03])
+
     def test_report_pairs_within_encounter_and_reports_inference_delta(self):
         def row(fight_id, encounter, baseline_win, voi_win):
             return dict(fight_id=fight_id, encounter=encounter, arms=[

@@ -123,17 +123,21 @@ def estimate_tree(tree: SearchTree, config: BackupConfig = BackupConfig()) -> Tr
     return TreeEstimate(tuple(estimate(node.id) for node in tree.nodes))
 
 
+def edge_with_observation(parent: Node, step: Step, observed_value: float, *,
+                          chance: bool, exact: bool) -> Edge:
+    edge = parent.edges[step.edge_idx]
+    if chance and parent.world < 0:
+        sample = WorldSample(observed_value, exact=exact)
+        return replace(edge, samples={**edge.samples, step.world: sample})
+    return replace(edge, outcome_value=observed_value, exact=exact, sampled_in_bound_world=chance)
+
+
 def root_after_eval(tree: SearchTree, config: BackupConfig, base: TreeEstimate, step: Step,
                     observed_value: float, *, chance: bool | None = None, exact: bool = False) -> NodeEstimate:
     """Back up a synthetic observation with the same estimator used for recorded evidence."""
     parent = tree.nodes[step.node_id]
-    edge = parent.edges[step.edge_idx]
     chance = step.kind == 'sample' if chance is None else chance
-    if chance and parent.world < 0:
-        sample = WorldSample(observed_value, exact=exact)
-        revised_edge = replace(edge, samples={**edge.samples, step.world: sample})
-    else:
-        revised_edge = replace(edge, outcome_value=observed_value, exact=exact, sampled_in_bound_world=chance)
+    revised_edge = edge_with_observation(parent, step, observed_value, chance=chance, exact=exact)
     revised_edges = list(parent.edges)
     revised_edges[step.edge_idx] = revised_edge
     affected = set(tree.ancestors(step.node_id))

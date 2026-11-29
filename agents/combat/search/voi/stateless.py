@@ -1,5 +1,6 @@
 """Record one real decision's evidence; reconstruct search prices on demand."""
 from .backup import BackupConfig, estimate_tree
+from .chance_lookahead import buy_with_resample_option
 from .probe_forecast import CorrelatedForecast, Forecast, LocalForecast
 from .probe_pricing import buy_eval, price_evals
 from .priors import DEFAULT_INITIAL_SD_CAP, DEFAULT_PROBE_SD, DEFAULT_SHORTLIST, node_priors
@@ -9,8 +10,9 @@ from .tree import DEFAULT_MAX_WORLDS, SearchTree
 class StatelessDecision:
     def __init__(self, root, *, config=BackupConfig(), forecast: Forecast | None = None,
                  shortlist=DEFAULT_SHORTLIST, initial_sd_cap=DEFAULT_INITIAL_SD_CAP,
-                 max_worlds=DEFAULT_MAX_WORLDS, max_depth=8, sim_ref=None):
+                 max_worlds=DEFAULT_MAX_WORLDS, max_depth=8, sim_ref=None, chance_lookahead=False):
         self.config = config
+        self.chance_lookahead = chance_lookahead
         if forecast is None:
             forecast = CorrelatedForecast() if config.observation_model else LocalForecast(DEFAULT_PROBE_SD)
         self.forecast = forecast
@@ -32,7 +34,13 @@ class StatelessDecision:
         return price_evals(self.tree, self.forecast, self.config)
 
     def select(self, price, remaining):
-        return buy_eval(self.candidates(), price) if remaining > 0 else None
+        if remaining < 1:
+            return None
+        candidates = self.candidates()
+        one_probe = buy_eval(candidates, price)
+        if one_probe is not None or remaining < 2 or not self.chance_lookahead:
+            return one_probe
+        return buy_with_resample_option(self.tree, self.config, self.forecast, price, candidates)
 
     def observe_step(self, step, *, value, chance, turn=0, actions=(), logits=(),
                      thinking=(), state_key=None, sim_ref=None, terminal=False):
