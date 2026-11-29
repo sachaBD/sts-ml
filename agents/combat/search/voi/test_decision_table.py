@@ -1,7 +1,8 @@
 import unittest
 
 from .decision_table import PlayRow, ProbeRow, build_decision_table, choose_row
-from .information_value import ProbePrediction, possible_observations, predict_probe
+from .information_value import (PossibleObservation, ProbePrediction, expected_root_uplift,
+                                possible_observations, predict_probe)
 from .tree_estimates import EstimateConfig, estimate_tree, root_after_eval
 from .tree_observations import record_probe, start_tree
 
@@ -22,6 +23,16 @@ class DecisionTableTests(unittest.TestCase):
         with_tie = build_decision_table(tree, best.score, remaining=1)
         self.assertIsInstance(choose_row(with_tie), PlayRow)
         self.assertEqual(build_decision_table(tree, 0., remaining=0), (play,))
+
+    def test_probe_uplift_chooses_after_each_outcome_before_averaging(self):
+        config = EstimateConfig(prior_scale=.04)
+        tree = start_tree(dict(value=.60, logits=(0., -1.)))
+        observe(tree, 0, 0, value=.60, chance=False, terminal=True)
+        step, = tree.frontier()
+        base = estimate_tree(tree, config)
+        results = (PossibleObservation(.64, .5, exact=True), PossibleObservation(.48, .5, exact=True))
+        self.assertAlmostEqual(expected_root_uplift(tree, config, base, step, results), .02)
+        self.assertEqual(tree.frontier(), [step])
 
     def test_information_that_cannot_change_a_decision_is_free_to_skip(self):
         tree = start_tree(dict(value=.50, logits=(0., -1.)))
