@@ -32,6 +32,18 @@ class CombatBenchmarkTests(unittest.TestCase):
         self.assertEqual(arm['switches'], 1)
         self.assertEqual(arm['probes'], 1)
         self.assertEqual(arm['probe_requests'], 0)
+        self.assertEqual(arm['selector'], 'one_eval')
+
+    def test_stateless_selector_restarts_at_each_real_decision(self):
+        start = {'seed': 12}
+        root = {'value': .5, 'logits': [0., -.1]}
+        probe = {'value': 0., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
+        result = {'win': True, 'requests': 2, 'gpu_requests': 0, 'capped': False}
+        with patch.object(benchmark, 'exchange', side_effect=[root, probe, root, probe, result]) as exchange:
+            arm = benchmark.play(None, start, price=0., cap=1)
+        first, second = (c.args[1] for c in exchange.call_args_list[1::2])
+        self.assertEqual(first, second)
+        self.assertEqual(arm['probes'], 2)
 
     def test_backup_arm_changes_only_final_move_on_the_same_snapshot(self):
         start = {'seed': 12}

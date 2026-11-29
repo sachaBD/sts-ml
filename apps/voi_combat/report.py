@@ -7,7 +7,7 @@ import numpy as np
 
 
 def arm_key(arm):
-    return arm['price'], arm.get('backup', 'belief')
+    return arm['price'], arm.get('backup', arm.get('selector', 'belief'))
 
 
 def paired_points(rows):
@@ -18,7 +18,8 @@ def paired_points(rows):
     points = [arm_key(a) for a in rows[0]['arms']]
     if (len(points) < 2 or points[0] != (None, 'belief') or any(p is None for p, _ in points[1:])
             or len(set(points)) != len(points)
-            or any(b not in ('belief', 'stateless') or (p, 'belief') not in points for p, b in points)
+            or any(b not in ('belief', 'stateless', 'one_eval', 'correlated', 'legacy') for _, b in points)
+            or any(b == 'stateless' and (p, 'belief') not in points for p, b in points)
             or any([arm_key(a) for a in r['arms']] != points for r in rows)):
         raise ValueError('unpaired operating points')
     return points
@@ -38,6 +39,8 @@ def bootstrap_win_counts(wins, encounters, *, draws=4000, seed=120):
 def arm_diagnostics(arms, reference_policy):
     """Include optional diagnostics without requiring them in older journals."""
     diagnostics = {}
+    if 'selector' in arms[0]:
+        diagnostics['selector'] = arms[0]['selector']
     if 'elapsed_seconds' in arms[0]:
         diagnostics.update(mean_elapsed_seconds=np.mean([a['elapsed_seconds'] for a in arms]),
                            probe_caps=sum(a['probe_caps'] for a in arms))
@@ -59,8 +62,8 @@ def summarize_pair(arms, reference, bootstrap_win_deltas):
     wins_delta = wins - sum(a['win'] for a in reference)
     mean_requests = np.mean([a['requests'] for a in arms])
     reference_requests = np.mean([a['requests'] for a in reference])
-    reference_policy = 'greedy_network' if reference[0]['price'] is None else 'belief'
-    return dict(policy='greedy_network' if price is None else 'voi', price=price,
+    reference_policy = 'greedy_network' if reference[0]['price'] is None else arm_key(reference[0])[1]
+    return dict(reference=reference_policy, policy='greedy_network' if price is None else 'voi', price=price,
                 fights=n, wins=wins, win_rate=wins / n, win_rate_delta=wins_delta / n,
                 paired_bootstrap_95=np.quantile(bootstrap_win_deltas / n, [.025, .975]).tolist(),
                 mean_requests=mean_requests, mean_request_delta=mean_requests - reference_requests,
@@ -77,6 +80,9 @@ def summarize(rows):
     for price, backup in points:
         point = price, backup
         reference = (price, 'belief') if backup == 'stateless' else points[0]
+        if backup == 'correlated':
+            reference = next(((price, selector) for selector in ('one_eval', 'legacy', 'belief')
+                              if (price, selector) in arms_by_point), points[0])
         yield summarize_pair(arms_by_point[point], arms_by_point[reference],
                              counts_by_point[point] - counts_by_point[reference])
 

@@ -1,7 +1,7 @@
 """Play paired full fights. Only the simulator bridge knows the game state or network."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 from itertools import islice
 from math import isfinite
@@ -10,7 +10,9 @@ import subprocess
 from time import perf_counter
 
 from agents.combat.player.play import gpu_environment
-from agents.combat.search.voi.backup import BackupConfig, estimate_tree
+from agents.combat.search.voi.backup import BackupConfig, ObservationModel, estimate_tree
+from agents.combat.search.voi.one_eval import CorrelatedForecast
+from agents.combat.search.voi.stateless import StatelessDecision
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
 
@@ -105,20 +107,26 @@ def summarize_decisions(decisions, *, compare, use_backup):
 
 
 def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, *,
-         backup_config=None, use_backup=False):
+         backup_config=None, use_backup=False, selector="one_eval", model_config=None, forecast=None):
     began = perf_counter()
     state = exchange(proc, start)
     greedy = price is None
     budget = 0 if greedy else cap
     config = None if greedy else backup_config
+    if config is not None:
+        selector = 'legacy'
     decisions = []
     while 'win' not in state:
-        table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
+        if selector == 'legacy':
+            table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
+        else:
+            table = StatelessDecision(state, sim_ref=0, config=model_config or BackupConfig(), forecast=forecast)
         decision = decide(proc, table, price, budget, config, use_backup)
         decisions.append(decision)
         state = exchange(proc, {'play': decision.move})
     return dict(policy='greedy_network' if greedy else 'voi', price=price,
                 elapsed_seconds=perf_counter() - began,
+                **({} if greedy else dict(selector=selector)),
                 **summarize_decisions(decisions, compare=config is not None, use_backup=use_backup), **state)
 
 
@@ -141,18 +149,35 @@ def shard(task):
     scorer = RowScorer.load(args.scorer) if args.scorer else DEFAULT_SCORER
     config = (None if args.backup_chance_prior_count is None else
               BackupConfig(chance_prior_count=args.backup_chance_prior_count))
+    model_path = getattr(args, 'observation_model', None)
+    observation_settings = None
+    if model_path is not None:
+        settings = json.loads(model_path.read_text())
+        weights = tuple(settings.pop('thinking_weights', ()))
+        prior_scale = settings.pop('prior_scale', BackupConfig().prior_scale)
+        model_config = BackupConfig(prior_scale=prior_scale, observation_model=ObservationModel(**settings))
+        forecast = CorrelatedForecast(weights)
+        observation_settings = dict(**asdict(model_config.observation_model), prior_scale=prior_scale,
+                                    thinking_weights=weights)
     command = [args.bridge, args.model] + (['--gpu'] if args.gpu else [])
     with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
             for row in starts:
                 arms = [
                     play(proc, row['start'], price, args.cap, belief_factory, scorer,
-                         backup_config=config, use_backup=use_backup)
+                         backup_config=config, use_backup=use_backup,
+                         selector='legacy' if args.scorer or args.adaptive_scale or getattr(args, "legacy_selector", False) else 'one_eval')
                     for price, use_backup in operating_points(args.prices, config is not None)
                 ]
+                if getattr(args, 'compare_legacy', False) and all(arm.get('selector') != 'legacy' for arm in arms):
+                    arms.extend(play(proc, row['start'], price, args.cap, selector='legacy') for price in args.prices)
+                if model_path is not None:
+                    arms.extend(play(proc, row['start'], price, args.cap, model_config=model_config,
+                                     forecast=forecast, selector='correlated') for price in args.prices)
                 results.append(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
                                     adaptive_scale=args.adaptive_scale,
-                                backup_chance_prior_count=args.backup_chance_prior_count, arms=arms))
+                                backup_chance_prior_count=args.backup_chance_prior_count,
+                                    observation_model=observation_settings, arms=arms))
         finally:
             proc.stdin.close()
         if proc.wait():
@@ -168,6 +193,10 @@ def main():
     parser.add_argument('--cap', type=int, default=12, help='max expansion steps per decision')
     parser.add_argument('--limit', type=int, default=None)
     parser.add_argument('--jobs', type=int, default=1)
+    parser.add_argument('--legacy-selector', action='store_true', help='use the previous belief-based selector')
+    parser.add_argument('--compare-legacy', action='store_true', help='add paired legacy selector arms')
+    parser.add_argument('--observation-model', type=Path,
+                        help='JSON parameters for an additional paired correlated one-eval arm')
     parser.add_argument('--scorer', type=Path)
     parser.add_argument('--adaptive-scale', action='store_true')
     parser.add_argument('--backup-chance-prior-count', type=float,

@@ -76,7 +76,7 @@ def main():
         fights=[dict(name=row['fight_id'], start_json=json.dumps(row['start'])) for row in starts]))
     with ZipFile(out / 'search.zip', 'w', ZIP_DEFLATED) as archive:
         for directory, files in (
-            ('agents/combat/search/voi', ('table.py', 'scorer.py', 'tree.py')),
+            ('agents/combat/search/voi', ('table.py', 'scorer.py', 'tree.py', 'priors.py')),
             ('apps/voi_explorer', ('decision.py', 'decision_view.py', 'inspection.py', 'web_search.py')),
         ):
             for file in files:
