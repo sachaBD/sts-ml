@@ -29,6 +29,7 @@ class WorldSample:
     value: float
     child: int | None = None
     terminal_leaf: int | None = None
+    exact: bool = False
 
 
 @dataclass
@@ -41,6 +42,10 @@ class Edge:
     terminal: bool = False
     child: int | None = None
     samples: dict[int, WorldSample] = field(default_factory=dict)
+    # Leaf outcomes not represented by a child node (terminal or bootstrap cutoff).
+    outcome_value: float | None = None
+    exact: bool = False
+    sampled_in_bound_world: bool = False
 
     @property
     def chance(self):
@@ -254,14 +259,17 @@ class SearchTree:
             return None, False
         return cid, self._reaches(cid, parent_id)
 
-    def _record_outcome(self, step, chance, value, *, child=None, terminal_leaf=None):
+    def _record_outcome(self, step, chance, value, *, child=None, terminal_leaf=None, exact=False):
         parent = self.nodes[step.node_id]
         edge = parent.edges[step.edge_idx]
         if chance and parent.world < 0:
-            edge.samples[step.world] = WorldSample(float(value), child, terminal_leaf)
+            edge.samples[step.world] = WorldSample(float(value), child, terminal_leaf, exact)
         else:
             edge.child = child
             edge.terminal = child is None
+            edge.outcome_value = float(value) if edge.terminal else None
+            edge.exact = exact
+            edge.sampled_in_bound_world = bool(chance)
 
     def link_existing(self, step, chance, value, target_id):
         self._record_outcome(step, chance, value, child=int(target_id))
@@ -275,7 +283,7 @@ class SearchTree:
         if terminal or not len(child_labels):
             if terminal_leaf is None:
                 terminal_leaf = step.leaf
-            self._record_outcome(step, chance, value, terminal_leaf=int(terminal_leaf))
+            self._record_outcome(step, chance, value, terminal_leaf=int(terminal_leaf), exact=terminal)
             return None
         cid = len(self.nodes)
         prior_arr = np.asarray(child_prior, dtype=float)

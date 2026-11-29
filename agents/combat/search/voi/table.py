@@ -304,7 +304,7 @@ class DecisionTable:
 
         existing_id, is_cycle = self.tree.find_transposition(step.node_id, chance, step.world, state_key)
         has_children = not terminal and not is_cycle and len(logits) > 0
-        if not is_chance_edge and existing_id is not None and not is_cycle:
+        if not is_chance_edge and has_children and existing_id is not None:
             self.tree.link_existing(step, chance, value, existing_id)
             return float(value), predicted
 
@@ -318,20 +318,20 @@ class DecisionTable:
                 h_w = np.zeros(len(self.belief.mean))
                 h_w[self.world_offset + step.world] = 1.
                 self.belief.observe(Measurement(step.key, h_w, w_noise), float(value) - prior_mean)
-            if existing_id is not None and not is_cycle:
+            if has_children and existing_id is not None:
                 self.tree.link_existing(step, chance, value, existing_id)
                 return float(value), predicted
             if not has_children:
                 term_leaf = self.belief.spawn_bounded_child(
                     step.leaf, float(value) - self.belief.mean[step.leaf], 0.)
-                self.tree.add_child(step, chance, turn, value, 0., terminal=True, terminal_leaf=term_leaf)
+                self.tree.add_child(step, chance, turn, value, 0., terminal=terminal, terminal_leaf=term_leaf)
                 return float(value), predicted
         elif not (has_children and state_key is not None):
             m = self.measurement_for(step, terminal=terminal, chance=bool(chance))
             self.belief.observe(m, float(value))
             if not has_children:
                 self.belief.mean[step.leaf] = float(value)
-                self.tree.add_child(step, chance, turn, value, 0., terminal=True)
+                self.tree.add_child(step, chance, turn, value, 0., terminal=terminal)
                 return float(value), predicted
 
         order, pi_c, short_logits, adv_c, sd_child, excluded_c = node_priors(
