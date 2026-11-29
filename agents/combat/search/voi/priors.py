@@ -23,17 +23,17 @@ def prior_action_sd(value, sd_cap, floor_ratio=DEFAULT_GAP_SD_FLOOR_RATIO):
     return min(.5, max(floor_sd, bern_sd))
 
 
+def shortlist_policy(full_logits, limit):
+    """Retain top actions without renormalizing away the skipped policy mass."""
+    logits = np.asarray(full_logits, dtype=float)
+    order = np.argsort(-logits, kind='stable')[:int(limit)]
+    priors = softmax(logits)[order]
+    excluded_mass = max(0., 1. - float(priors.sum())) if len(logits) else 0.
+    return order, priors, logits[order], excluded_mass
+
+
 def node_priors(value, full_logits, shortlist, prior_scale, sd_cap):
-    """Select top-K actions from full logits, preserving full policy probabilities and excluded mass."""
-    l_full = np.asarray(full_logits, dtype=float)
-    if not len(l_full):
-        return (np.array([], dtype=int), np.array([], dtype=float),
-                np.array([], dtype=float), np.array([], dtype=float), 0., 0.)
-    pi_full = softmax(l_full)
-    order = np.argsort(-l_full, kind='stable')[:int(shortlist)]
-    short_logits = l_full[order]
-    short_pi = pi_full[order]
-    excluded_mass = max(0., 1. - float(short_pi.sum()))
-    advantages = float(prior_scale) * (short_logits - float(short_logits[0]))
-    sd = prior_action_sd(value, sd_cap)
-    return order, short_pi, short_logits, advantages, sd, excluded_mass
+    order, priors, logits, excluded_mass = shortlist_policy(full_logits, shortlist)
+    advantages = float(prior_scale) * (logits - float(logits[0])) if len(logits) else logits
+    sd = prior_action_sd(value, sd_cap) if len(logits) else 0.
+    return order, priors, logits, advantages, sd, excluded_mass

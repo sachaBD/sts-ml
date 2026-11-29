@@ -1,11 +1,11 @@
 """Value one observation by the decisions it could change."""
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import exp, fsum, isfinite, sqrt
+from math import exp, fsum, sqrt
 
 import numpy as np
 
-from .backup import BackupConfig, TreeEstimate, estimate_tree, root_after_eval
+from .tree_estimates import EstimateConfig, TreeEstimate, root_after_eval
 from .tree import SearchTree, Step
 
 
@@ -26,13 +26,7 @@ class PossibleObservation:
     exact: bool = False
 
 
-@dataclass(frozen=True)
-class ProbeValue:
-    step: Step
-    uplift: float
-
-
-def predict_probe(tree: SearchTree, step: Step, base: TreeEstimate, config: BackupConfig) -> ProbePrediction:
+def predict_probe(tree: SearchTree, step: Step, base: TreeEstimate, config: EstimateConfig) -> ProbePrediction:
     node = tree.nodes[step.node_id]
     model = config.observation_model
     latent = base.nodes[node.id].latent_values[step.edge_idx]
@@ -56,7 +50,7 @@ def validate_forecast(results: tuple[PossibleObservation, ...], expected_observa
         raise ValueError('eval forecast must be a probability distribution centered on the expected observation')
 
 
-def expected_root_uplift(tree: SearchTree, config: BackupConfig, base: TreeEstimate,
+def expected_root_uplift(tree: SearchTree, config: EstimateConfig, base: TreeEstimate,
                          step: Step, results: tuple[PossibleObservation, ...]) -> float:
     stop_now = base.nodes[0].value
 
@@ -68,26 +62,12 @@ def expected_root_uplift(tree: SearchTree, config: BackupConfig, base: TreeEstim
                 for result in results if result.probability > 0)
 
 
-def value_of_probe(tree: SearchTree, config: BackupConfig, base: TreeEstimate,
-                   step: Step, thinking_weights: tuple[float, ...]) -> ProbeValue:
+def expected_probe_uplift(tree: SearchTree, config: EstimateConfig, base: TreeEstimate,
+                          step: Step, thinking_weights: tuple[float, ...]) -> float:
     prediction = predict_probe(tree, step, base, config)
     results = tuple(possible_observations(prediction, thinking_weights))
     validate_forecast(results, prediction.signal_mean)
-    uplift = expected_root_uplift(tree, config, base, step, results)
-    return ProbeValue(step, uplift if uplift > 1e-15 else 0.)
-
-
-def value_of_frontier(tree: SearchTree, config: BackupConfig,
-                      thinking_weights: tuple[float, ...] = ()) -> tuple[ProbeValue, ...]:
-    base = estimate_tree(tree, config)
-    return tuple(value_of_probe(tree, config, base, step, thinking_weights) for step in tree.frontier())
-
-
-def choose_probe(rows: Iterable[ProbeValue], price: float) -> Step | None:
-    if not isfinite(price) or price < 0:
-        raise ValueError('eval price must be finite and nonnegative')
-    best = max(rows, key=lambda row: (row.uplift, -row.step.depth), default=None)
-    return best.step if best is not None and best.uplift > price else None
+    return expected_root_uplift(tree, config, base, step, results)
 
 
 def possible_observations(prediction: ProbePrediction, thinking_weights: tuple[float, ...] = ()

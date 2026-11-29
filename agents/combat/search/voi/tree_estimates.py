@@ -10,7 +10,7 @@ from .tree import Edge, Node, SearchTree, Step, WorldSample
 
 
 @dataclass(frozen=True)
-class BackupConfig:
+class EstimateConfig:
     prior_scale: float = .03
     observation_model: ObservationModel = ObservationModel()
 
@@ -23,7 +23,7 @@ class BackupConfig:
 class NodeEstimate:
     value: float
     action_values: tuple[float, ...]  # In the corresponding node's edge order.
-    latent_values: tuple[MeanVariance, ...] = ()
+    latent_values: tuple[MeanVariance, ...]
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ def action_evidence(edge: Edge, children: Mapping[int, NodeEstimate], raw_values
 
 
 def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, NodeEstimate],
-                   raw_values: Sequence[float], config: BackupConfig) -> NodeEstimate:
+                   raw_values: Sequence[float], config: EstimateConfig) -> NodeEstimate:
     model = config.observation_model
     anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
                     for edge in edges)
@@ -73,7 +73,7 @@ def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, Nod
     return NodeEstimate(max(values, default=node.value), values, tuple(a.latent_value for a in actions))
 
 
-def _node_estimator(tree: SearchTree, config: BackupConfig, *,
+def _node_estimator(tree: SearchTree, config: EstimateConfig, *,
                     edge_overrides: Mapping[int, Sequence[Edge]] | None = None,
                     unchanged: Mapping[int, NodeEstimate] | None = None) -> Callable[[int], NodeEstimate]:
     edge_overrides = {} if edge_overrides is None else edge_overrides
@@ -92,12 +92,12 @@ def _node_estimator(tree: SearchTree, config: BackupConfig, *,
     return estimate
 
 
-def estimate_tree(tree: SearchTree, config: BackupConfig = BackupConfig()) -> TreeEstimate:
+def estimate_tree(tree: SearchTree, config: EstimateConfig = EstimateConfig()) -> TreeEstimate:
     estimate = _node_estimator(tree, config)
     return TreeEstimate(tuple(estimate(node.id) for node in tree.nodes))
 
 
-def root_after_eval(tree: SearchTree, config: BackupConfig, base: TreeEstimate, step: Step,
+def root_after_eval(tree: SearchTree, config: EstimateConfig, base: TreeEstimate, step: Step,
                     observed_value: float, *, chance: bool | None = None, exact: bool = False) -> NodeEstimate:
     """Back up a synthetic observation with the same estimator used for recorded evidence."""
     parent = tree.nodes[step.node_id]

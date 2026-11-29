@@ -1,6 +1,6 @@
 # Native VOI combat bridge
 
-`voi_combat_bridge` runs the combat simulator and a frozen network. It exposes one decision at a time so a client such as [`MoveSearch`](../../agents/combat/search/voi/move_search.py) can explore hypothetical moves before committing to a real one. It does not select moves itself or change `nn_play`.
+`voi_combat_bridge` runs the combat simulator and a frozen network. It exposes one decision at a time so the [benchmark](benchmark.py) can explore hypothetical moves before committing to a real one. It does not select moves itself or change `nn_play`.
 
 ## Build and run
 
@@ -36,7 +36,7 @@ $PY -m apps.voi_combat.benchmark --bridge build/main/apps/voi_combat/voi_combat_
 $PY -m apps.voi_combat.report "$OUT"
 ```
 
-Each price is the cost of one probe as a win-probability fraction (`.002` = 0.2 percentage points). `--cap` is the maximum probes per decision. The default one-eval selector rebuilds prices from the observed DAG, then buys only if the expected root win-rate increase beats the price. It starts with an empty search for each real move. The correlated forecast uses the same uncertainty model as the backup. Its default parameters are uncalibrated and do not use the thinking curve. The bridge only reports chance after the first probe, so before then the forecast uses a deterministic/chance mixture. For the previous belief-based selector use `--legacy-selector`; `--scorer` and `--adaptive-scale` also select that path. Use `--gpu --jobs 1` with a full TensorRT export if needed. The benchmark refuses to overwrite an existing result journal.
+Each price is the cost of one probe as a win-probability fraction (`.002` = 0.2 percentage points). `--cap` is the maximum probes per decision. The default one-eval selector builds a [decision table](../../agents/combat/search/voi/decision_table.py) from the observed DAG. The play row scores λ, and each probe row scores its expected win-rate improvement over playing now. The highest score wins; ties favor play. It starts with an empty search for each real move. The correlated forecast uses the same uncertainty model as the backup. Its default parameters are uncalibrated and do not use the thinking curve. The bridge only reports chance after the first probe, so before then the forecast uses a deterministic/chance mixture. For the previous belief-based selector use `--legacy-selector`; `--scorer` and `--adaptive-scale` also select that path. Use `--gpu --jobs 1` with a full TensorRT export if needed. The benchmark refuses to overwrite an existing result journal.
 
 The report gives the fight count, win rate, paired win-rate difference from greedy, and the mean change in actual network requests per fight (cache hits excluded). Win-rate differences are fractions, not percentage points. The 95% percentile bootstrap interval resamples paired starts within each encounter; it assumes starts are independent within an encounter. Capped fights count as non-wins and are reported separately. Use a completed run for comparisons; an interrupted journal may contain only a prefix of the starts.
 

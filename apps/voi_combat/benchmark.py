@@ -10,9 +10,10 @@ import subprocess
 from time import perf_counter
 
 from agents.combat.player.play import gpu_environment
-from agents.combat.search.voi.backup import BackupConfig
+from agents.combat.search.voi.tree_estimates import EstimateConfig
+from agents.combat.search.voi.decision_table import PlayRow, build_decision_table, choose_row
 from agents.combat.search.voi.estimation import ObservationModel
-from agents.combat.search.voi.move_search import MoveSearch
+from agents.combat.search.voi.tree_observations import record_probe, start_tree
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
 
@@ -28,35 +29,36 @@ class DecisionResult:
     hit_probe_cap: bool
 
 
-def probe_frontier(proc, table, price, budget):
-    """Run the existing selector, returning probe count and actual NN requests."""
+def run_probe(proc, tree, step, observe):
+    parent_slot = int(tree.nodes[step.node_id].sim_ref)
+    result = exchange(proc, {'step': {'node': parent_slot, 'action': step.action_idx, 'world': step.world}})
+    logits = result.get('logits', ())
+    observe(step, value=result['value'], chance=result['chance'], turn=result['turn'],
+            actions=[str(i) for i in range(len(logits))], logits=logits, thinking=result.get('thinking', ()),
+            state_key=result.get('key'), sim_ref=result['slot'], terminal=result['terminal'])
+    return result['requests']
+
+
+def decide_legacy(proc, table, price, budget) -> DecisionResult:
     requests = 0
     for spent in range(budget):
-        chosen = table.select(price, budget - spent)
-        if chosen is None:
-            return spent, requests
-        parent_slot = int(table.tree.nodes[chosen.node_id].sim_ref)
-        result = exchange(proc, {'step': {'node': parent_slot, 'action': chosen.action_idx, 'world': chosen.world}})
-        logits = result.get('logits', ())
-        table.observe_step(
-            chosen,
-            value=result['value'],
-            chance=result['chance'],
-            turn=result['turn'],
-            actions=[str(i) for i in range(len(logits))],
-            logits=logits,
-            thinking=result.get('thinking', ()),
-            state_key=result.get('key'),
-            sim_ref=result['slot'],
-            terminal=result['terminal'],
-        )
-        requests += result['requests']
-    return budget, requests
+        step = table.select(price, budget - spent)
+        if step is None:
+            return DecisionResult(table.best_move(), int(table.actions[0]), spent, requests, False)
+        requests += run_probe(proc, table.tree, step, table.observe_step)
+    return DecisionResult(table.best_move(), int(table.actions[0]), budget, requests, budget > 0)
 
 
-def decide(proc, table, price, budget) -> DecisionResult:
-    probes, requests = probe_frontier(proc, table, price, budget)
-    return DecisionResult(table.best_move(), int(table.actions[0]), probes, requests, 0 < budget == probes)
+def decide(proc, tree, price, budget, config, thinking_weights) -> DecisionResult:
+    requests = 0
+    greedy_move = tree.nodes[0].edges[0].action_idx
+    for spent in range(budget + 1):
+        rows = build_decision_table(tree, price, budget - spent, config=config, thinking_weights=thinking_weights)
+        choice = choose_row(rows)
+        if isinstance(choice, PlayRow):
+            return DecisionResult(choice.move, greedy_move, spent, requests, 0 < budget == spent)
+        requests += run_probe(proc, tree, choice.step, lambda step, **result: record_probe(tree, step, **result))
+    raise AssertionError('the decision table must choose play when the probe budget is exhausted')
 
 
 def summarize_decisions(decisions):
@@ -68,7 +70,7 @@ def summarize_decisions(decisions):
 
 
 def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, *,
-         selector="correlated", model_config=BackupConfig(), thinking_weights=()):
+         selector="correlated", model_config=EstimateConfig(), thinking_weights=()):
     began = perf_counter()
     state = exchange(proc, start)
     greedy = price is None
@@ -77,9 +79,10 @@ def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, 
     while 'win' not in state:
         if selector == 'legacy':
             table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
+            decision = decide_legacy(proc, table, price, budget)
         else:
-            table = MoveSearch(state, sim_ref=0, config=model_config, thinking_weights=thinking_weights)
-        decision = decide(proc, table, price, budget)
+            tree = start_tree(state, sim_ref=0)
+            decision = decide(proc, tree, 0. if greedy else price, budget, model_config, thinking_weights)
         decisions.append(decision)
         state = exchange(proc, {'play': decision.move})
     return dict(policy='greedy_network' if greedy else 'voi', price=price,
@@ -98,8 +101,8 @@ def shard(task):
     scorer = RowScorer.load(args.scorer) if args.scorer else DEFAULT_SCORER
     settings = json.loads(args.observation_model.read_text()) if args.observation_model else {}
     weights = tuple(settings.pop('thinking_weights', ()))
-    prior_scale = settings.pop('prior_scale', BackupConfig().prior_scale)
-    model_config = BackupConfig(prior_scale=prior_scale, observation_model=ObservationModel(**settings))
+    prior_scale = settings.pop('prior_scale', EstimateConfig().prior_scale)
+    model_config = EstimateConfig(prior_scale=prior_scale, observation_model=ObservationModel(**settings))
     observation_settings = dict(**asdict(model_config.observation_model), prior_scale=prior_scale,
                                 thinking_weights=weights)
     legacy_only = args.legacy_selector or args.scorer or args.adaptive_scale

@@ -1,6 +1,6 @@
 import unittest
 
-from .backup import estimate_tree
+from .tree_estimates import estimate_tree
 from .table import DecisionTable
 
 
