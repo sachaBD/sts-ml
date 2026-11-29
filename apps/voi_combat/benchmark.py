@@ -12,7 +12,7 @@ from time import perf_counter
 from agents.combat.player.play import gpu_environment
 from agents.combat.search.voi.backup import BackupConfig
 from agents.combat.search.voi.estimation import ObservationModel
-from agents.combat.search.voi.stateless import StatelessDecision
+from agents.combat.search.voi.move_search import MoveSearch
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
 
@@ -78,7 +78,7 @@ def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, 
         if selector == 'legacy':
             table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
         else:
-            table = StatelessDecision(state, sim_ref=0, config=model_config, thinking_weights=thinking_weights)
+            table = MoveSearch(state, sim_ref=0, config=model_config, thinking_weights=thinking_weights)
         decision = decide(proc, table, price, budget)
         decisions.append(decision)
         state = exchange(proc, {'play': decision.move})

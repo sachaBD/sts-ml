@@ -1,6 +1,6 @@
 # Native VOI combat bridge
 
-`voi_combat_bridge` runs the combat simulator and a frozen network. It exposes one decision at a time so a client such as [`StatelessDecision`](../../agents/combat/search/voi/stateless.py) can explore hypothetical moves before committing to a real one. It does not select moves itself or change `nn_play`.
+`voi_combat_bridge` runs the combat simulator and a frozen network. It exposes one decision at a time so a client such as [`MoveSearch`](../../agents/combat/search/voi/move_search.py) can explore hypothetical moves before committing to a real one. It does not select moves itself or change `nn_play`.
 
 ## Build and run
 

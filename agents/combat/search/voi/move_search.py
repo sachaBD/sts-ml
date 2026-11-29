@@ -1,17 +1,16 @@
-"""Record one real decision's evidence; reconstruct search prices on demand."""
+"""Search from the current combat position until one move is played."""
 from .backup import BackupConfig, estimate_tree
-from .probe_forecast import ProbeForecast
-from .probe_pricing import buy_eval, price_evals
+from .information_value import choose_probe, value_of_frontier
 from .priors import DEFAULT_INITIAL_SD_CAP, DEFAULT_SHORTLIST, node_priors
 from .tree import DEFAULT_MAX_WORLDS, SearchTree
 
 
-class StatelessDecision:
+class MoveSearch:
     def __init__(self, root, *, config=BackupConfig(), thinking_weights=(),
                  shortlist=DEFAULT_SHORTLIST, initial_sd_cap=DEFAULT_INITIAL_SD_CAP,
                  max_worlds=DEFAULT_MAX_WORLDS, max_depth=8, sim_ref=None):
         self.config = config
-        self.forecast = ProbeForecast(thinking_weights)
+        self.thinking_weights = thinking_weights
         self.shortlist = shortlist
         self.initial_sd_cap = initial_sd_cap
         value = float(root['value'])
@@ -27,10 +26,10 @@ class StatelessDecision:
         return node_priors(value, logits, self.shortlist, self.config.prior_scale, self.initial_sd_cap)
 
     def candidates(self):
-        return price_evals(self.tree, self.forecast, self.config)
+        return value_of_frontier(self.tree, self.config, self.thinking_weights)
 
     def select(self, price, remaining):
-        return buy_eval(self.candidates(), price) if remaining > 0 else None
+        return choose_probe(self.candidates(), price) if remaining > 0 else None
 
     def observe_step(self, step, *, value, chance, turn=0, actions=(), logits=(),
                      thinking=(), state_key=None, sim_ref=None, terminal=False):
