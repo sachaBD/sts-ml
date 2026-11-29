@@ -172,6 +172,7 @@ def evaluate_export(model_dir, states, orders, *, batch_size=128):
     n = len(tokens)
     thinking = np.empty((n, THINKING_ROUNDS))
     value, max_pi, entropy, gap12 = (np.empty(n) for _ in range(4))
+    top_logits = np.full((n, 4), np.nan)
     by_length = np.argsort([len(row) for row in tokens])
     for start in range(0, n, batch_size):
         idx = by_length[start:start + batch_size]
@@ -186,9 +187,10 @@ def evaluate_export(model_dir, states, orders, *, batch_size=128):
             log_p = legal - np.logaddexp.reduce(legal)
             probs = np.exp(log_p)
             thinking[i], value[i], max_pi[i], entropy[i] = heads[j], values[j], probs.max(), -(probs * log_p).sum()
-            top2 = np.sort(legal)[-2:]
-            gap12[i] = top2[1] - top2[0]
-    return dict(thinking=thinking, value=value, max_pi=max_pi, entropy=entropy, gap12=gap12,
+            top = np.sort(legal)[::-1][:4]
+            top_logits[i, :len(top)] = top
+            gap12[i] = top[0] - top[1]
+    return dict(thinking=thinking, value=value, max_pi=max_pi, entropy=entropy, gap12=gap12, top_logits=top_logits,
                 free_vos=value * (1 - value) * (1 - max_pi),
                 free_sqrt=np.sqrt(np.clip(value * (1 - value), 0., 1.)) * (1 - max_pi),
                 free_ent=value * (1 - value) * entropy)

@@ -26,12 +26,15 @@ COLUMNS = {
     'regret_a': 'deep Gumbel draw A: best q - prior q (min visited q if prior unvisited)',
     'regret_b': 'same on the independent draw B', 'ref_changed': 'draw A commits a non-prior move',
     'ref_requests': 'draw A network requests',
+    'regret_x4': 'cross-fitted top-4-prior regret: pick the best shortlisted move on one draw, score it minus the '
+                 'prior on the other, averaged over both directions (no max bias; can be negative)',
     **{f'h1_{b}': f'Horizon commit at {b} evals: mean 1-turn graded gain over the prior (draws A, B)' for b in BUDGETS},
     **{f'end_{b}': f'Horizon commit at {b} evals: mean fight-outcome gain over the prior (draws A, B)' for b in BUDGETS},
     **{f'changed_{b}': f'Horizon commit at {b} evals differs from the prior' for b in BUDGETS},
     **{f'evals_{b}': f'Horizon non-root evals spent at the {b}-eval checkpoint' for b in BUDGETS},
     'value': 'model value at the position', 'max_pi': 'model top legal policy probability',
     'entropy': 'model legal policy entropy (nats)', 'gap12': 'model top-2 legal logit gap',
+    **{f'logit{k}': f'model {k}-th largest legal logit (NaN if fewer actions)' for k in range(1, 5)},
     **{f'g{b}': f'model ThinkingHead output for {b} evals' for b in BUDGETS},
     'holdout': 'deterministic 1/4 of decks (sha256 of deck)',
 }
@@ -40,6 +43,25 @@ COLUMNS = {
 def _deck(fight_id):
     parts = fight_id.split(':')
     return parts[1] if len(parts) > 2 else fight_id
+
+
+def cross_fitted_regret(row, shortlist=4):
+    """Score each draw's best shortlisted move on the other draw, so selection noise cannot inflate the gain."""
+    draws = [{e['bits']: e for e in d['edges']} for d in row['draws']]
+    short = sorted(row['draws'][0]['edges'], key=lambda e: -e['logit'])[:shortlist]
+    prior = short[0]['bits']
+
+    def q(draw, bits):
+        e = draw[bits]
+        return e['q'] if e['visits'] > 0 and e['q'] is not None else None
+
+    gains = []
+    for pick, score in ((draws[0], draws[1]), (draws[1], draws[0])):
+        visited = [e['bits'] for e in short if q(pick, e['bits']) is not None]
+        best = max(visited, key=lambda bits: q(pick, bits))
+        if q(score, best) is not None and q(score, prior) is not None:
+            gains.append(q(score, best) - q(score, prior))
+    return float(np.mean(gains)) if gains else float('nan')
 
 
 def _labels(rows):
@@ -53,6 +75,7 @@ def _labels(rows):
         fight_won=np.array([r['fight_won'] for r in rows]),
         regret_a=targets['vos_a'], regret_b=targets['vos_b'], ref_changed=targets['disagree_ref'],
         ref_requests=np.array([r['draws'][0]['network_requests'] for r in rows]),
+        regret_x4=np.array([cross_fitted_regret(r) for r in rows]),
     )
     if targets['has_probe']:
         for k, b in enumerate(BUDGETS):
@@ -73,6 +96,7 @@ def materialize(archive, model_dir, name):
     ev = evaluate_export(Path(model_dir), states, orders)
     columns = dict(fight_id=np.array([r['fight_id'] for r in rows]), value=ev['value'], max_pi=ev['max_pi'],
                    entropy=ev['entropy'], gap12=ev['gap12'],
+                   **{f'logit{k + 1}': ev['top_logits'][:, k] for k in range(4)},
                    **{f'g{b}': ev['thinking'][:, k] for k, b in enumerate(BUDGETS)})
     path.parent.mkdir(exist_ok=True)
     pq.write_table(pa.table(columns), path)
