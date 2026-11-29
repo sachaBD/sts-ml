@@ -1,27 +1,12 @@
 """Point estimates from raw search evidence, independent of the VOI belief."""
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
-from graphlib import TopologicalSorter
 from math import fsum, isfinite
 
+from .estimation import (ActionEvidence, MeanVariance, ObservationModel, estimate_actions,
+                         probability, unresolved_prior)
 from .tree import Edge, Node, SearchTree, Step, WorldSample
-
-
-@dataclass(frozen=True)
-class ObservationModel:
-    """Probability-space deviations around the NN value/policy anchors."""
-    shared_sd: float = .04
-    action_sd: float = .04
-    nn_sd: float = .05
-    world_sd: float = .12
-    unknown_chance_probability: float = .5
-
-    def __post_init__(self):
-        if any(not isfinite(s) or s <= 0 for s in (self.shared_sd, self.action_sd, self.nn_sd, self.world_sd)):
-            raise ValueError('observation model scales must be finite and positive')
-        if not 0 <= self.unknown_chance_probability <= 1:
-            raise ValueError('invalid first-probe chance probability')
 
 
 @dataclass(frozen=True)
@@ -41,8 +26,7 @@ class BackupConfig:
 class NodeEstimate:
     value: float
     action_values: tuple[float, ...]  # In the corresponding node's edge order.
-    signal_means: tuple[float, ...] = ()
-    signal_variances: tuple[float, ...] = ()
+    latent_values: tuple[MeanVariance, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,7 +40,7 @@ class TreeEstimate:
 
 def action_value_prior(state_value: float, logit_gap: float, prior_scale: float) -> float:
     """Anchor an action at the NN state value, discounted by its logit gap from the leader."""
-    return min(1., max(0., state_value + prior_scale * logit_gap))
+    return probability(state_value + prior_scale * logit_gap)
 
 
 def shrink_chance_mean(prior_mean: float, outcomes: Sequence[float], prior_count: float) -> float:
@@ -74,81 +58,69 @@ def _estimate_action(state_value: float, edge: Edge, children: Mapping[int, Node
     prior = action_value_prior(state_value, edge.logit_gap, config.prior_scale)
     if not edge.samples:
         return prior
-    outcomes = [sample.value if sample.child is None else children[sample.child].value
-                for sample in edge.samples.values()]
+    outcomes = tuple(continuation_value(s.value, s.child, children) for s in edge.samples.values())
     return shrink_chance_mean(prior, outcomes, config.chance_prior_count)
 
 
-def _bounded_prior(value: float) -> float:
-    return min(1. - 1e-3, max(1e-3, value))
+def continuation_value(value: float, child: int | None, children: Mapping[int, NodeEstimate]) -> float:
+    return value if child is None else children[child].value
 
 
-def _correlated_node(node, edges, children, raw_values, config):
+def action_evidence(edge: Edge, children: Mapping[int, NodeEstimate], raw_values: Sequence[float],
+                    model: ObservationModel) -> ActionEvidence | None:
+    if edge.samples:
+        samples = tuple(edge.samples.values())
+        count = len(samples)
+        initial_mean = fsum(sample.value for sample in samples) / count
+        backed_mean = fsum(continuation_value(s.value, s.child, children) for s in samples) / count
+        world_variance = model.world_sd**2 / count
+        nn_variance = model.nn_sd**2 * sum(not s.exact for s in samples) / count**2
+        return ActionEvidence(initial_mean, backed_mean, world_variance + nn_variance)
+    if edge.child is not None:
+        return ActionEvidence(raw_values[edge.child], children[edge.child].value, model.nn_sd**2)
+    if edge.outcome_value is not None:
+        variance = 0. if edge.exact else model.nn_sd**2
+        return ActionEvidence(edge.outcome_value, edge.outcome_value, variance)
+    return None
+
+
+def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, NodeEstimate],
+                   raw_values: Sequence[float], config: BackupConfig) -> NodeEstimate:
     model = config.observation_model
-    action_var = model.action_sd**2
-    nn_var = model.nn_sd**2
-    world_var = model.world_sd**2
-    anchors = [_bounded_prior(action_value_prior(node.value, e.logit_gap, config.prior_scale)) for e in edges]
-    precision = 1 / model.shared_sd**2
-    weighted_error = 0.
-    evidence = []
-    for edge, anchor in zip(edges, anchors):
-        if edge.samples:
-            samples = tuple(edge.samples.values())
-            n = len(samples)
-            raw = fsum(sample.value for sample in samples) / n
-            backed = fsum(s.value if s.child is None else children[s.child].value for s in samples) / n
-            noise = world_var / n + nn_var * sum(not s.exact for s in samples) / n**2
-        elif edge.child is not None:
-            raw, backed, noise = raw_values[edge.child], children[edge.child].value, nn_var
-        elif edge.outcome_value is not None:
-            raw = backed = edge.outcome_value
-            noise = 0. if edge.exact else nn_var
-        else:
-            evidence.append(None)
-            continue
-        # One likelihood per edge: draws share the same latent action residual.
-        weight = 1 / (action_var + noise)
-        precision += weight
-        weighted_error += weight * (raw - anchor)
-        evidence.append((raw, backed, noise))
+    if model is None:
+        values = tuple(_estimate_action(node.value, edge, children, config) for edge in edges)
+        return NodeEstimate(max(values, default=node.value), values)
 
-    offset = weighted_error / precision
-    actions, means, variances = [], [], []
-    for anchor, signal in zip(anchors, evidence):
-        prior = anchor + offset
-        if signal is None:
-            mean = value = _bounded_prior(prior)
-            variance = action_var + 1 / precision
-        else:
-            raw, backed, noise = signal
-            gain = action_var / (action_var + noise)
-            mean = (1 - gain) * prior + gain * raw
-            value = (1 - gain) * prior + gain * backed
-            variance = action_var * (1 - gain) + (1 - gain)**2 / precision
-        actions.append(min(1., max(0., value)))
-        means.append(min(1., max(0., mean)))
-        variances.append(variance)
-    return NodeEstimate(max(actions, default=node.value), tuple(actions), tuple(means), tuple(variances))
+    anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
+                    for edge in edges)
+    evidence = tuple(action_evidence(edge, children, raw_values, model) for edge in edges)
+    actions = estimate_actions(anchors, evidence, model)
+    values = tuple(action.play_value for action in actions)
+    return NodeEstimate(max(values, default=node.value), values, tuple(a.latent_value for a in actions))
 
 
-def _estimate_node(node, children, raw_values, config, edges=None):
-    edges = node.edges if edges is None else edges
-    if config.observation_model is not None:
-        return _correlated_node(node, edges, children, raw_values, config)
-    action_values = tuple(_estimate_action(node.value, edge, children, config) for edge in edges)
-    return NodeEstimate(max(action_values, default=node.value), action_values)
+def _node_estimator(tree: SearchTree, config: BackupConfig, *,
+                    edge_overrides: Mapping[int, Sequence[Edge]] | None = None,
+                    unchanged: Mapping[int, NodeEstimate] | None = None) -> Callable[[int], NodeEstimate]:
+    edge_overrides = {} if edge_overrides is None else edge_overrides
+    unchanged = {} if unchanged is None else unchanged
+    raw_values = tuple(node.value for node in tree.nodes)
+
+    @cache
+    def estimate(node_id):
+        if node_id in unchanged:
+            return unchanged[node_id]
+        node = tree.nodes[node_id]
+        edges = edge_overrides.get(node_id, node.edges)
+        children = {child: estimate(child) for edge in edges for child in edge.children()}
+        return _estimate_node(node, edges, children, raw_values, config)
+
+    return estimate
 
 
 def estimate_tree(tree: SearchTree, config: BackupConfig = BackupConfig()) -> TreeEstimate:
-    """Estimate each state once, after its continuations, without changing the raw DAG."""
-    dependencies = {node.id: [child for edge in node.edges for child in edge.children()]
-                    for node in tree.nodes}
-    estimates = {}
-    raw_values = tuple(node.value for node in tree.nodes)
-    for node_id in TopologicalSorter(dependencies).static_order():
-        estimates[node_id] = _estimate_node(tree.nodes[node_id], estimates, raw_values, config)
-    return TreeEstimate(tuple(estimates[node.id] for node in tree.nodes))
+    estimate = _node_estimator(tree, config)
+    return TreeEstimate(tuple(estimate(node.id) for node in tree.nodes))
 
 
 def root_after_eval(tree: SearchTree, config: BackupConfig, base: TreeEstimate, step: Step,
@@ -165,15 +137,6 @@ def root_after_eval(tree: SearchTree, config: BackupConfig, base: TreeEstimate, 
     revised_edges = list(parent.edges)
     revised_edges[step.edge_idx] = revised_edge
     affected = set(tree.ancestors(step.node_id))
-    raw_values = tuple(node.value for node in tree.nodes)
-
-    @cache
-    def recompute(node_id):
-        if node_id not in affected:
-            return base.nodes[node_id]
-        node = tree.nodes[node_id]
-        edges = revised_edges if node_id == step.node_id else node.edges
-        children = {child: recompute(child) for edge in edges for child in edge.children()}
-        return _estimate_node(node, children, raw_values, config, edges)
-
-    return recompute(0)
+    unchanged = {node.id: base.nodes[node.id] for node in tree.nodes if node.id not in affected}
+    estimate = _node_estimator(tree, config, edge_overrides={parent.id: revised_edges}, unchanged=unchanged)
+    return estimate(0)

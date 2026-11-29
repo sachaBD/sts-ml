@@ -11,7 +11,7 @@ from time import perf_counter
 
 from agents.combat.player.play import gpu_environment
 from agents.combat.search.voi.backup import BackupConfig, ObservationModel, estimate_tree
-from agents.combat.search.voi.one_eval import CorrelatedForecast
+from agents.combat.search.voi.probe_forecast import CorrelatedForecast
 from agents.combat.search.voi.stateless import StatelessDecision
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
