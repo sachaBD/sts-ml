@@ -8,7 +8,7 @@ from . import session
 class SessionTests(unittest.TestCase):
     def test_session_explores_across_depths_and_tracks_calls(self):
         with patch.object(session, 'Q', wraps=session.Q) as q, patch.object(session, 'S', wraps=session.S) as sim:
-            s = session.Session(seed=4, budget=8, price=0)
+            s = session.Session(seed=4, budget=24, price=0)
             self.assertEqual(q.call_count, 1)
             self.assertEqual(sim.call_count, 0)
             depths = []
