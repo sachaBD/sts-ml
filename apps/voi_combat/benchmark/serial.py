@@ -1,5 +1,6 @@
-"""Play paired full fights. Only the simulator bridge knows the game state or network."""
+"""Play paired full fights using the single-session bridge."""
 import argparse
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 import json
@@ -13,11 +14,12 @@ from agents.combat.player.play import gpu_environment
 from agents.combat.search.voi.tree_estimates import EstimateConfig
 from agents.combat.search.voi.decision_table import PlayRow, build_decision_table, choose_row
 from agents.combat.search.voi.estimation import ObservationModel
+from agents.combat.search.voi.priors import DEFAULT_SHORTLIST
 from agents.combat.search.voi.tree_observations import record_probe, start_tree
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
 
-from .client import exchange
+from ..client import exchange
 
 
 @dataclass(frozen=True)
@@ -29,9 +31,9 @@ class DecisionResult:
     hit_probe_cap: bool
 
 
-def run_probe(proc, tree, step, observe):
+def probe_commands(tree, step, observe):
     parent_slot = int(tree.nodes[step.node_id].sim_ref)
-    result = exchange(proc, {'step': {'node': parent_slot, 'action': step.action_idx, 'world': step.world}})
+    result = yield {'step': {'node': parent_slot, 'action': step.action_idx, 'world': step.world}}
     logits = result.get('logits', ())
     observe(step, value=result['value'], chance=result['chance'], turn=result['turn'],
             actions=[str(i) for i in range(len(logits))], logits=logits, thinking=result.get('thinking', ()),
@@ -39,17 +41,17 @@ def run_probe(proc, tree, step, observe):
     return result['requests']
 
 
-def decide_legacy(proc, table, price, budget) -> DecisionResult:
+def legacy_commands(table, price, budget):
     requests = 0
     for spent in range(budget):
         step = table.select(price, budget - spent)
         if step is None:
             return DecisionResult(table.best_move(), int(table.actions[0]), spent, requests, False)
-        requests += run_probe(proc, table.tree, step, table.observe_step)
+        requests += yield from probe_commands(table.tree, step, table.observe_step)
     return DecisionResult(table.best_move(), int(table.actions[0]), budget, requests, budget > 0)
 
 
-def decide(proc, tree, price, budget, config, thinking_weights) -> DecisionResult:
+def decision_commands(tree, price, budget, config, thinking_weights, *, shortlist=DEFAULT_SHORTLIST):
     requests = 0
     greedy_move = tree.nodes[0].edges[0].action_idx
     for spent in range(budget + 1):
@@ -57,8 +59,22 @@ def decide(proc, tree, price, budget, config, thinking_weights) -> DecisionResul
         choice = choose_row(rows)
         if isinstance(choice, PlayRow):
             return DecisionResult(choice.move, greedy_move, spent, requests, 0 < budget == spent)
-        requests += run_probe(proc, tree, choice.step, lambda step, **result: record_probe(tree, step, **result))
+        requests += yield from probe_commands(tree, choice.step,
+                              lambda step, **result: record_probe(tree, step, shortlist=shortlist, **result))
     raise AssertionError('the decision table must choose play when the probe budget is exhausted')
+
+
+def drive(proc, commands):
+    try:
+        command = next(commands)
+        while True:
+            command = commands.send(exchange(proc, command))
+    except StopIteration as done:
+        return done.value
+
+
+def decide(proc, tree, price, budget, config, thinking_weights, *, shortlist=DEFAULT_SHORTLIST):
+    return drive(proc, decision_commands(tree, price, budget, config, thinking_weights, shortlist=shortlist))
 
 
 def summarize_decisions(decisions):
@@ -69,42 +85,64 @@ def summarize_decisions(decisions):
                 probe_caps=sum(d.hit_probe_cap for d in decisions))
 
 
-def play(proc, start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, *,
-         selector="correlated", model_config=EstimateConfig(), thinking_weights=()):
+def fight_commands(start, price, cap, belief_factory=Belief, scorer=DEFAULT_SCORER, *,
+         selector="correlated", model_config=EstimateConfig(), thinking_weights=(), shortlist=DEFAULT_SHORTLIST):
     began = perf_counter()
-    state = exchange(proc, start)
+    state = yield start
     greedy = price is None
     budget = 0 if greedy else cap
     decisions = []
+    decisions_per_turn = Counter()
+    probes_per_turn = Counter()
     while 'win' not in state:
+        turn = state.get('turn', 0)
+        decisions_per_turn[turn] += 1
         if selector == 'legacy':
-            table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer)
-            decision = decide_legacy(proc, table, price, budget)
+            table = DecisionTable(state, sim_ref=0, belief_factory=belief_factory, scorer=scorer, shortlist=shortlist)
+            decision = yield from legacy_commands(table, price, budget)
         else:
-            tree = start_tree(state, sim_ref=0)
-            decision = decide(proc, tree, 0. if greedy else price, budget, model_config, thinking_weights)
+            tree = start_tree(state, sim_ref=0, shortlist=shortlist)
+            decision = yield from decision_commands(tree, 0. if greedy else price, budget, model_config, thinking_weights,
+                              shortlist=shortlist)
         decisions.append(decision)
-        state = exchange(proc, {'play': decision.move})
+        probes_per_turn[turn] += decision.probes
+        state = yield {'play': decision.move}
+    if 'turn' in state:
+        turns = range(state['turn'] + 1)
+        state['decisions_per_turn'] = [decisions_per_turn[turn] for turn in turns]
+        state['probes_per_turn'] = [probes_per_turn[turn] for turn in turns]
     return dict(policy='greedy_network' if greedy else 'voi', price=price,
                 elapsed_seconds=perf_counter() - began,
                 **({} if greedy else dict(selector=selector)),
                 **summarize_decisions(decisions), **state)
 
 
+def play(proc, *args, **kwargs):
+    return drive(proc, fight_commands(*args, **kwargs))
+
+
+def bridge_environment(gpu):
+    env = gpu_environment() if gpu else None
+    if gpu and Path('/usr/lib/wsl/lib').is_dir():
+        env['LD_LIBRARY_PATH'] += ':/usr/lib/wsl/lib'
+    return env
+
+
+def observation_model(path):
+    settings = json.loads(path.read_text()) if path else {}
+    weights = tuple(settings.pop('thinking_weights', ()))
+    prior_scale = settings.pop('prior_scale', EstimateConfig().prior_scale)
+    config = EstimateConfig(prior_scale=prior_scale, observation_model=ObservationModel(**settings))
+    return config, weights, dict(**asdict(config.observation_model), prior_scale=prior_scale, thinking_weights=weights)
+
+
 def shard(task):
     args, starts = task
     results = []
-    env = gpu_environment() if args.gpu else None
-    if args.gpu and Path('/usr/lib/wsl/lib').is_dir():
-        env['LD_LIBRARY_PATH'] += ':/usr/lib/wsl/lib'
+    env = bridge_environment(args.gpu)
     belief_factory = adaptive_belief if args.adaptive_scale else Belief
     scorer = RowScorer.load(args.scorer) if args.scorer else DEFAULT_SCORER
-    settings = json.loads(args.observation_model.read_text()) if args.observation_model else {}
-    weights = tuple(settings.pop('thinking_weights', ()))
-    prior_scale = settings.pop('prior_scale', EstimateConfig().prior_scale)
-    model_config = EstimateConfig(prior_scale=prior_scale, observation_model=ObservationModel(**settings))
-    observation_settings = dict(**asdict(model_config.observation_model), prior_scale=prior_scale,
-                                thinking_weights=weights)
+    model_config, weights, observation_settings = observation_model(args.observation_model)
     legacy_only = args.legacy_selector or args.scorer or args.adaptive_scale
     selectors = ('legacy',) if legacy_only else ('correlated', 'legacy') if args.compare_legacy else ('correlated',)
     command = [args.bridge, args.model] + (['--gpu'] if args.gpu else [])
