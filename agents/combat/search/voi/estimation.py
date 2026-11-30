@@ -18,9 +18,6 @@ class ObservationModel:
     nn_sd: float = .05
     world_sd: float = .12
     unknown_chance_probability: float = .5
-    # Expected regret of a node's prior move: exp(log_regret_scale) * (v(1 - v) + 1e-4) ** regret_power.
-    log_regret_scale: float = -3.151
-    regret_power: float = .679
 
     def __post_init__(self):
         scales = (self.shared_sd, self.nn_sd, self.world_sd)
@@ -28,12 +25,12 @@ class ObservationModel:
             raise ValueError('observation model scales must be finite and positive')
         if not 0 <= self.unknown_chance_probability <= 1:
             raise ValueError('invalid first-probe chance probability')
-        if not isfinite(self.log_regret_scale) or not isfinite(self.regret_power) or self.regret_power < 0:
-            raise ValueError('invalid expected-regret model')
 
     def expected_regret(self, state_value: float) -> float:
+        log_regret_scale = -3.151
+        regret_power = .679
         v = probability(state_value)
-        return exp(self.log_regret_scale) * (v * (1 - v) + 1e-4) ** self.regret_power
+        return exp(log_regret_scale) * (v * (1 - v) + 1e-4) ** regret_power
 
     def action_sd(self, state_value: float, anchors: tuple[float, ...]) -> float:
         """Action error SD at which resolving every action is worth the node's expected regret."""
