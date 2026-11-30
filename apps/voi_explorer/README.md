@@ -1,6 +1,6 @@
 # VOI explorer
 
-Inspect a value-of-information search one probe at a time: compare the frontier scores, see how an observation changes the root estimates, and inspect the search DAG. The duel demo runs without a native binary or checkpoint.
+The duel demo runs without a native binary or checkpoint.
 
 ```sh
 .venv/bin/python -m apps.voi_explorer.explorer
@@ -25,12 +25,6 @@ With `--recordings` alone, the explorer can display the saved searches. Supply t
 
 ## Static browser explorer
 
-The static build runs the C++ simulator and ONNX Runtime Web in a worker. It runs the same Python/NumPy
-VOI selector through Pyodide, so it needs no Python server or recorded fights. Pick a model and a fight
-preset, optionally edit its Ironclad deck, and select **Start fight**. The preset supplies everything
-except the edited cards; editing clears the bottle indices. Use the analytical scorer. Browser predictions
-use value and policy logits, not the optional native `thinking` output.
-
 Activate Emscripten and build the session with `make voi-wasm`. Obtain the ONNX Runtime Web 1.23.2 `dist`
 directory and a Pyodide release directory with its lockfile, Python standard library, and NumPy wheel
 (tested with Pyodide 0.29.3). The packaging step copies these assets; no CDN is needed at runtime.
@@ -46,11 +40,7 @@ Use CPU ONNX exports with the same encoding and token layout as the WASM build.
 Use multiple `--model` arguments to make multiple checkpoints selectable. The output must be a new
 directory. Serve its contents over HTTP(S), not `file://`.
 
-The preview server sends gzip sidecars when the client accepts them and caches content-versioned assets
-for one year. The HTML revalidates on each visit. If deploying to a different static host, configure
-it to serve precompressed `.gz` sidecars and set `Cache-Control` on `assets-*` paths; the original files
-work without compression. Keep old asset directories available during a rollout if clients may still be
-using the previous page.
+On a static host, serve precompressed `.gz` sidecars if supported and cache `assets-*` paths, not the HTML. Keep old asset directories available during a rollout.
 
 ## Inspect a decision from Python
 
@@ -66,9 +56,4 @@ choice = report["actions"][report["recommended_action"]]
 
 `moves` replays an explicit prefix of legal action IDs; the recommended move is never committed.
 An action ID is an index within that position's legal actions, not a global card or action ID.
-The report identifies its schema version, checkpoint, inference backend, and observation key.
-A missing Q or SD is `null` for actions outside the shortlist. Use `detail="full"` for the same
-probe frames, candidate scores and graphs rendered in the browser. The browser worker also accepts
-`{id, op: "inspect", detail, settings}` after a fight is open. Its default is `summary` and it does
-not advance the fight. Native and browser inference may differ slightly; native exports may also
-supply an optional `thinking` output that the current browser adapter does not supply.
+A missing Q or SD is `null` for actions outside the shortlist. Use `detail="full"` for probe frames and graphs. Native and browser inference may differ slightly; the browser does not supply the optional `thinking` output.

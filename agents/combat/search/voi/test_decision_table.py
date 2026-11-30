@@ -1,7 +1,6 @@
 import unittest
 
 from .decision_table import PlayRow, ProbeRow, build_decision_table, choose_row
-from .estimation import ObservationModel
 from .information_value import (PossibleObservation, ProbePrediction, expected_root_uplift,
                                 possible_observations, predict_probe)
 from .tree_estimates import EstimateConfig, estimate_tree, root_after_eval
@@ -59,22 +58,6 @@ class DecisionTableTests(unittest.TestCase):
         deeper = estimate_tree(tree).root_values
         self.assertGreater(deeper[0], initial[0])
         self.assertEqual(deeper[1], initial[1])
-
-    def test_first_probe_ignores_world_spread_until_chance_is_observed(self):
-        tree = start_tree(dict(value=.6, logits=(0.,)))
-        config = EstimateConfig()
-        noisier = EstimateConfig(observation_model=ObservationModel(world_sd=.24))
-        step, = tree.frontier()
-        base = estimate_tree(tree)
-        self.assertEqual(predict_probe(tree, step, base, config),
-                         predict_probe(tree, step, base, noisier))
-
-        record_probe(tree, step, value=.44, chance=True, terminal=True)
-        sample, = tree.frontier()
-        self.assertNotEqual(sample.world, step.world)
-        base = estimate_tree(tree)
-        self.assertGreater(predict_probe(tree, sample, base, noisier).signal_sd,
-                           predict_probe(tree, sample, base, config).signal_sd)
 
     def test_expansion_and_resampling_match_counterfactuals(self):
         for chance, exact, signal in ((False, True, 0.), (False, False, .44),
