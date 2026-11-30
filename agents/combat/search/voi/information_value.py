@@ -13,8 +13,6 @@ from .tree import SearchTree, Step
 class ProbePrediction:
     signal_mean: float
     signal_sd: float
-    chance_probability: float
-    world_sd: float
     thinking: tuple[float, ...]
 
 
@@ -22,7 +20,6 @@ class ProbePrediction:
 class PossibleObservation:
     value: float
     probability: float
-    chance: bool | None = None
     exact: bool = False
 
 
@@ -30,13 +27,12 @@ def predict_probe(tree: SearchTree, step: Step, base: TreeEstimate, config: Esti
     node = tree.nodes[step.node_id]
     model = config.observation_model
     latent = base.nodes[node.id].latent_values[step.edge_idx]
-    chance_probability = (1. if step.kind == 'sample' else
-                          model.unknown_chance_probability if node.world < 0 else 0.)
+    variance = latent.variance + model.nn_sd**2
+    if step.kind == 'sample':
+        variance += model.world_sd**2
     return ProbePrediction(
         signal_mean=latent.mean,
-        signal_sd=sqrt(latent.variance + model.nn_sd**2),
-        chance_probability=chance_probability,
-        world_sd=model.world_sd,
+        signal_sd=sqrt(variance),
         thinking=node.thinking,
     )
 
@@ -56,7 +52,7 @@ def expected_root_uplift(tree: SearchTree, config: EstimateConfig, base: TreeEst
 
     def stop_after(result: PossibleObservation) -> float:
         return root_after_eval(tree, config, base, step, result.value,
-                               chance=result.chance, exact=result.exact).value
+                               exact=result.exact).value
 
     return fsum(result.probability * (stop_after(result) - stop_now)
                 for result in results if result.probability > 0)
@@ -77,13 +73,8 @@ def possible_observations(prediction: ProbePrediction, thinking_weights: tuple[f
         log_scale = fsum(value * weight for value, weight in zip(prediction.thinking, thinking_weights))
         spread_multiplier = exp(min(3., max(-3., log_scale)))
 
-    chance = prediction.chance_probability
-    for branch_weight, is_chance in ((1 - chance, False), (chance, True)):
-        if branch_weight == 0:
-            continue
-        variance = prediction.signal_sd**2 + (prediction.world_sd**2 if is_chance else 0.)
-        for value, weight in _bounded_normal(prediction.signal_mean, sqrt(variance) * spread_multiplier):
-            yield PossibleObservation(value, branch_weight * weight, is_chance)
+    for value, weight in _bounded_normal(prediction.signal_mean, prediction.signal_sd * spread_multiplier):
+        yield PossibleObservation(value, weight)
 
 
 # Positive nodes of a standard-normal quadrature rule, plus its center.
