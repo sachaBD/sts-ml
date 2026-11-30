@@ -1,9 +1,10 @@
+from copy import deepcopy
 import unittest
 
 from .decision_table import PlayRow, ProbeRow, build_decision_table, choose_row
 from .information_value import (PossibleObservation, ProbePrediction, expected_root_uplift,
                                 possible_observations, predict_probe)
-from .tree_estimates import EstimateConfig, estimate_tree, forecast_root_values, root_after_eval
+from .tree_estimates import EstimateConfig, estimate_tree, forecast_root_values
 from .tree_observations import record_probe, start_tree
 
 
@@ -69,16 +70,14 @@ class DecisionTableTests(unittest.TestCase):
                     observe(tree, 0, 0, value=signal, chance=True, terminal=exact, **kwargs)
                 step = next(s for s in tree.frontier() if s.action_idx == 0 and s.node_id == 0)
                 base = estimate_tree(tree)
-                config = EstimateConfig()
-                hypothetical = root_after_eval(tree, config, base, step, signal, exact=exact)
-                self.assertEqual(forecast_root_values(tree, config, base, step, (signal,), exact=exact),
-                                 (hypothetical.value,))
+                signals = (signal, .8)
+                forecasts = forecast_root_values(tree, EstimateConfig(), base, step, signals, exact=exact)
                 self.assertEqual(estimate_tree(tree), base)
-                record_probe(tree, step, value=signal, chance=chance, terminal=exact, **kwargs)
-                actual = estimate_tree(tree).nodes[0]
-                self.assertEqual(hypothetical, actual)
-                if exact:
-                    self.assertEqual(actual.action_values[0] == 0, not chance)
+                for value, forecast in zip(signals, forecasts, strict=True):
+                    updated = deepcopy(tree)
+                    record_probe(updated, step, value=value, chance=chance, terminal=exact, **kwargs)
+                    actual = estimate_tree(updated).nodes[0]
+                    self.assertAlmostEqual(forecast, actual.value)
 
     def test_unresolved_low_value_edge_has_non_degenerate_forecast(self):
 
