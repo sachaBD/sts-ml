@@ -45,7 +45,7 @@ class CombatBenchmarkTests(unittest.TestCase):
 
     def test_shard_keeps_all_starts_and_operating_points_paired(self):
         args = SimpleNamespace(gpu=False, adaptive_scale=False, scorer=None, bridge='bridge',
-                               model='model', cap=2, shortlist=5, price=None, prices=[0., .001], observation_model=None,
+                               model='model', cap=2, prices=[0., .001], observation_model=None,
                                legacy_selector=False, compare_legacy=True)
         starts = [dict(fight_id=str(i), start=dict(encounter=i)) for i in range(3)]
         with patch.object(benchmark.subprocess, 'Popen') as popen, patch.object(benchmark, 'play') as play:

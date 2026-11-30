@@ -1,4 +1,4 @@
-"""Play full fights, either one operating point per run or paired in one journal."""
+"""Play paired full fights using the single-session bridge."""
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -136,7 +136,9 @@ def observation_model(path):
     return config, weights, dict(**asdict(config.observation_model), prior_scale=prior_scale, thinking_weights=weights)
 
 
-def iter_shard(args, starts):
+def shard(task):
+    args, starts = task
+    results = []
     env = bridge_environment(args.gpu)
     belief_factory = adaptive_belief if args.adaptive_scale else Belief
     scorer = RowScorer.load(args.scorer) if args.scorer else DEFAULT_SCORER
@@ -147,36 +149,26 @@ def iter_shard(args, starts):
     with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
             for row in starts:
-                arms = []
-                if args.price is None:
-                    arms.append(play(proc, row['start'], None, args.cap))
+                arms = [play(proc, row['start'], None, args.cap)]
                 arms.extend(play(proc, row['start'], price, args.cap, belief_factory, scorer,
-                                 selector=selector, model_config=model_config, thinking_weights=weights,
-                                 shortlist=args.shortlist)
+                                 selector=selector, model_config=model_config, thinking_weights=weights)
                             for price in args.prices for selector in selectors)
-                yield dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
-                           cap=args.cap, shortlist=args.shortlist, adaptive_scale=args.adaptive_scale,
-                           observation_model=observation_settings, arms=arms)
+                results.append(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
+                                    adaptive_scale=args.adaptive_scale,
+                                    observation_model=observation_settings, arms=arms))
         finally:
             proc.stdin.close()
         if proc.wait():
             raise RuntimeError('bridge failed')
-
-
-def shard(task):
-    return list(iter_shard(*task))
+    return results
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ['bridge', 'model', 'starts', 'out']:
         parser.add_argument('--'+flag, required=True, type=Path)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--price', type=float, help='run only VOI at this probe price')
-    mode.add_argument('--greedy', action='store_true', help='run only the greedy network policy')
-    mode.add_argument('--prices', nargs='+', type=float, help='paired mode: greedy plus these VOI prices')
-    parser.add_argument('--cap', type=int, default=128, help='max expansion steps per decision')
-    parser.add_argument('--shortlist', type=int, default=5, help='max policy actions retained per node')
+    parser.add_argument('--prices', nargs='+', type=float, default=[.002, .0005])
+    parser.add_argument('--cap', type=int, default=12, help='max expansion steps per decision')
     parser.add_argument('--limit', type=int, default=None)
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--legacy-selector', action='store_true', help='use the previous belief-based selector')
@@ -187,18 +179,10 @@ def main():
     parser.add_argument('--adaptive-scale', action='store_true')
     parser.add_argument('--gpu', action='store_true', help='TensorRT with CPU overflow; use the full checkpoint')
     args = parser.parse_args()
-    if args.compare_legacy and (args.greedy or args.price is not None):
-        parser.error('--compare-legacy requires paired mode')
-    if args.greedy:
-        args.prices = []
-    elif args.price is not None:
-        args.prices = [args.price]
-    elif args.prices is None:
-        args.prices = [.002, .0005]
     if args.gpu and args.jobs != 1:
         parser.error('use one GPU bridge; independent workers would duplicate the engines')
-    if args.cap < 0 or min(args.shortlist, args.jobs) < 1 or (args.limit is not None and args.limit < 1):
-        parser.error('invalid cap, shortlist, jobs or limit')
+    if args.cap < 0 or args.jobs < 1 or (args.limit is not None and args.limit < 1):
+        parser.error('invalid budget, jobs or limit')
     if any(not isfinite(p) or p < 0 for p in args.prices) or len(set(args.prices)) != len(args.prices):
         parser.error('prices must be finite, nonnegative and distinct')
     with args.starts.open() as f:
@@ -206,17 +190,12 @@ def main():
     if not rows or len({r['fight_id'] for r in rows}) != len(rows):
         parser.error('expected distinct, nonempty fight starts')
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open('x') as out:
-        if args.jobs == 1:
-            for result in iter_shard(args, rows):
-                print(json.dumps(result), file=out, flush=True)
-        else:
-            with ProcessPoolExecutor(args.jobs) as pool:
-                chunk = 8
-                for batch in pool.map(shard, ((args, rows[i:i+chunk]) for i in range(0, len(rows), chunk))):
-                    for result in batch:
-                        print(json.dumps(result), file=out)
-                    out.flush()
+    with args.out.open('x') as out, ProcessPoolExecutor(args.jobs) as pool:
+        chunk = len(rows) if args.gpu else 8
+        for batch in pool.map(shard, ((args, rows[i:i+chunk]) for i in range(0, len(rows), chunk))):
+            for result in batch:
+                print(json.dumps(result), file=out)
+            out.flush()
 
 
 if __name__ == '__main__':
