@@ -68,7 +68,7 @@ def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, Nod
     anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
                     for edge in edges)
     evidence = tuple(action_evidence(edge, children, raw_values, model) for edge in edges)
-    actions = estimate_actions(anchors, evidence, model)
+    actions = estimate_actions(anchors, evidence, model, model.action_sd(node.value, anchors))
     values = tuple(action.play_value for action in actions)
     return NodeEstimate(max(values, default=node.value), values, tuple(a.latent_value for a in actions))
 
