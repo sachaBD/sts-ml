@@ -316,6 +316,10 @@ CardMeta card_meta(const sts::BattleContext& state, const sts::CardInstance& car
     case FINESSE: meta.block = up ? 4 : 2; meta.draws = 1; break;
     default: break;
     }
+    // The simulator caps damage per hit and block at 999; X-cost and hand-size hit counts are capped at 20.
+    meta.damage = std::clamp(meta.damage, 0, 999);
+    meta.block = std::clamp(meta.block, 0, 999);
+    meta.hits = std::clamp(meta.hits, 0, 20);
     return meta;
 }
 
