@@ -4,8 +4,10 @@ from functools import lru_cache
 from math import exp, fsum, isfinite, pi, sqrt
 
 import numpy as np
+from scipy.optimize import brentq
+from scipy.special import ndtr, roots_hermitenorm
 
-_HERMITE_Z, _HERMITE_WEIGHT = np.polynomial.hermite_e.hermegauss(48)
+_HERMITE_Z, _HERMITE_WEIGHT = roots_hermitenorm(48)
 _HERMITE_WEIGHT /= _HERMITE_WEIGHT.sum()
 _MIN_ACTION_SD, _MAX_ACTION_SD = 1e-5, .5
 
@@ -38,19 +40,11 @@ class ObservationModel:
         return matched_action_sd(anchors, self.expected_regret(state_value))
 
 
-def _normal_cdf(x: np.ndarray) -> np.ndarray:
-    # Abramowitz & Stegun 7.1.26; absolute error below 1.5e-7.
-    t = 1 / (1 + .3275911 * np.abs(x) / sqrt(2))
-    poly = t * (.254829592 + t * (-.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
-    tail = .5 * poly * np.exp(-x * x / 2)
-    return np.where(x >= 0, 1 - tail, tail)
-
-
 def decision_gain(anchors: tuple[float, ...], sd: float) -> float:
     """E[max_a (anchor_a + sd Z_a)] - max_a anchor_a for independent standard normals Z_a."""
     mu = np.asarray(anchors, dtype=float)
     lead = (mu[:, None] - mu[None, :]) / sd
-    beats = _normal_cdf(lead[:, :, None] + _HERMITE_Z)
+    beats = ndtr(lead[:, :, None] + _HERMITE_Z)
     beats[np.arange(len(mu)), np.arange(len(mu))] = 1.
     best_mass = beats.prod(axis=1)
     return float((((mu[:, None] + sd * _HERMITE_Z) * best_mass) @ _HERMITE_WEIGHT).sum() - mu.max())
@@ -61,15 +55,15 @@ def matched_action_sd(anchors: tuple[float, ...], regret: float) -> float:
     if len(anchors) < 2:
         # A node without a choice is priced like two tied actions: E[max(Z1, Z2)] = 1 / sqrt(pi).
         return min(_MAX_ACTION_SD, max(_MIN_ACTION_SD, regret * sqrt(pi)))
-    lo, hi = _MIN_ACTION_SD, _MAX_ACTION_SD
-    if decision_gain(anchors, lo) >= regret:
-        return lo
-    if decision_gain(anchors, hi) <= regret:
-        return hi
-    for _ in range(30):
-        mid = sqrt(lo * hi)
-        lo, hi = (mid, hi) if decision_gain(anchors, mid) < regret else (lo, mid)
-    return sqrt(lo * hi)
+
+    def residual(sd: float) -> float:
+        return decision_gain(anchors, sd) - regret
+
+    if residual(_MIN_ACTION_SD) >= 0:
+        return _MIN_ACTION_SD
+    if residual(_MAX_ACTION_SD) <= 0:
+        return _MAX_ACTION_SD
+    return brentq(residual, _MIN_ACTION_SD, _MAX_ACTION_SD)
 
 
 @dataclass(frozen=True)
