@@ -8,7 +8,7 @@ Use the same CUDA/TensorRT loader path as for `nn_play`.
 PY=.venv/bin/python
 $PY -m apps.voi_combat.replay_calibrate sample "$SHARD" "$PANEL"
 "$GRADER" "$MODEL" "$PANEL/states.bin" < "$PANEL/jobs.jsonl" > "$PANEL/grades.jsonl"
-$PY -m apps.voi_combat.replay_calibrate fit "$PANEL/grades.jsonl" "$PANEL/model.json"
+$PY -m apps.voi_combat.replay_calibrate fit "$PANEL" "$PANEL/model.json"
 ```
 
 Repeat `fit` with `--split check` and a new output path to compare estimates on

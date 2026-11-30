@@ -141,7 +141,7 @@ def main():
     sampler.add_argument('--simulations', type=int, default=64)
     sampler.add_argument('--seed', type=int, default=20261130)
     fitter = modes.add_parser('fit')
-    fitter.add_argument('grades', type=Path)
+    fitter.add_argument('panel', type=Path)
     fitter.add_argument('out', type=Path)
     fitter.add_argument('--split', choices=('fit', 'check'), default='fit')
     fitter.add_argument('--simulations', type=int, default=64)
@@ -153,10 +153,17 @@ def main():
             parser.error('require at least five states per boss')
         sample(args.shard, args.out, args.per_boss, args.simulations, args.seed)
     else:
-        rows = [row for row in read_rows(args.grades)
-                if row['split'] == args.split and row['simulations'] == args.simulations]
-        if len({row['offset'] for row in rows}) != len(rows):
-            parser.error('duplicate graded state in selected split')
+        def selected(path):
+            return [row for row in read_rows(path)
+                    if row['split'] == args.split and row['simulations'] == args.simulations]
+
+        rows = selected(args.panel / 'grades.jsonl')
+        expected = selected(args.panel / 'jobs.jsonl')
+        def key(row):
+            return row['offset'], row['fight_id'], row['seed']
+
+        if len({key(row) for row in rows}) != len(rows) or sorted(map(key, rows)) != sorted(map(key, expected)):
+            parser.error('selected grades do not match the job manifest')
         model, diagnostics = fit_model(rows)
         with args.out.open('x') as out:
             print(json.dumps(model, indent=2, allow_nan=False), file=out)
