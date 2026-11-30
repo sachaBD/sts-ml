@@ -3,6 +3,7 @@ add_library(combat_search STATIC
     gumbel/gumbel.cpp
     sift_sieve/sift_sieve.cpp
     rollout_blend/rollout_blend.cpp
+    voi/voi.cpp
     config.cpp)
 target_link_libraries(combat_search PUBLIC combat_environment)
 target_compile_options(combat_search PRIVATE -Wall -Wextra -Wpedantic)
@@ -16,3 +17,8 @@ add_executable(sift_sieve_test sift_sieve/sift_sieve_test.cpp)
 target_link_libraries(sift_sieve_test PRIVATE combat_search combat_scenarios GTest::gtest_main)
 target_compile_options(sift_sieve_test PRIVATE -Wall -Wextra -Wpedantic)
 gtest_discover_tests(sift_sieve_test PROPERTIES TIMEOUT 10)
+
+add_executable(voi_search_test voi/voi_test.cpp)
+target_link_libraries(voi_search_test PRIVATE combat_search combat_scenarios GTest::gtest_main)
+target_compile_options(voi_search_test PRIVATE -Wall -Wextra -Wpedantic)
+gtest_discover_tests(voi_search_test PROPERTIES TIMEOUT 60)
