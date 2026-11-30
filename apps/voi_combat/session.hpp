@@ -15,6 +15,11 @@ public:
     Session(const Json& start, nn::Encoding encoding, Predict predict, bool trace);
     ~Session();
 
+    // Batched callers advance at most one command per session before supplying its prediction.
+    void begin(const Json& command);
+    const infra::Tokens* pending() const;
+    Json finish(const infra::Prediction* prediction, bool gpu);
+
     Json root();
     Json run(const Json& command);
 

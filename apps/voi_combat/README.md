@@ -16,6 +16,49 @@ build/main/apps/voi_combat/voi_combat_bridge MODEL_DIR [--gpu] [--trace]
 
 Send the fight's `start` object, not the wrapping corpus row. Then send `{"step":{"node":0,"action":1,"world":0}}` to probe or `{"play":1}` to commit. Action indices refer to the full logits. Slot `0` is the current root; slots reset after a play. Below a chance transition, reuse the world ID that produced the child.
 
+## Batched GPU benchmark
+
+Build `voi_batch_bridge` and use the full TensorRT export. The runner plays one
+operating point, batching independent fights on one network. Omit `--price` for
+a same-runner greedy reference. `--workers` sets the number of Python search
+processes; `--slots` is the number of live fights per process.
+
+```sh
+OPENBLAS_NUM_THREADS=1 .venv/bin/python -m apps.voi_combat.batched \
+    --bridge build/main/apps/voi_combat/voi_batch_bridge --model "$MODEL_DIR" \
+    --starts "$STARTS_JSONL" --out runs/voi-batched/fights.jsonl \
+    --price .006 --observation-model "$FITTED_MODEL" --workers 8 --slots 16
+```
+
+Use the final `fights_per_second` for whole-run throughput, not the mean elapsed
+fight time (fights overlap). The bridge prints a batch-size histogram by backend
+to stderr. Use `apps.voi_combat.report` to compare against a saved reference.
+
+## Quick benchmark: one operating point per run
+
+Use the fixed 144-fight development panel at `runs/benchmark/unified-filter/starts.jsonl` if available.
+Set `MODEL_DIR` to the full TensorRT export, and set `BRIDGE` and `STARTS_JSONL` to the executable and panel
+(or use absolute paths to the shared artifacts from a worktree). Run the baselines once, then run each
+candidate separately with the same starts, checkpoint, backend, and cap:
+
+```sh
+PY=.venv/bin/python
+OUT=runs/voi-quick
+$PY -m apps.voi_combat.benchmark --bridge "$BRIDGE" --model "$MODEL_DIR" --starts "$STARTS_JSONL" \
+    --gpu --greedy --out "$OUT/greedy.jsonl"
+$PY -m apps.voi_combat.benchmark --bridge "$BRIDGE" --model "$MODEL_DIR" --starts "$STARTS_JSONL" \
+    --gpu --price .002 --cap 128 --shortlist 5 --out "$OUT/voi-baseline.jsonl"
+$PY -m apps.voi_combat.benchmark --bridge "$BRIDGE" --model "$MODEL_DIR" --starts "$STARTS_JSONL" \
+    --gpu --price .004 --cap 128 --shortlist 5 --out "$OUT/price-004.jsonl"
+$PY -m apps.voi_combat.report "$OUT/price-004.jsonl" --reference "$OUT/voi-baseline.jsonl"
+```
+
+Compare paired win deltas and network requests per fight. GPU requests show how much work actually
+reached TensorRT; compare elapsed time only under similar machine load. New bridge journals retain
+non-forced decision counts for each combat turn, and the report pools them into a histogram. The
+report pairs by fight ID and rejects mismatched panels. Keep the start contents fixed as well as the IDs. Use the same commands
+with fresh, deck-disjoint starts and locked settings for the slow benchmark.
+
 ## Paired-fight benchmark
 
 Compare VOI against the **greedy network policy** (highest logit, no probes), not against `nn_play` or Gumbel search. Each arm plays every input start through victory, defeat, or the bridge's fight cap. Starts are JSONL rows with `fight_id` and `start` fields; use held-out starts for evaluation.
@@ -25,7 +68,7 @@ PY=.venv/bin/python
 OUT=runs/voi-benchmark/fights.jsonl
 $PY -m apps.voi_combat.benchmark --bridge build/main/apps/voi_combat/voi_combat_bridge \
     --model "$MODEL_DIR" --starts "$STARTS_JSONL" --out "$OUT" \
-    --prices .002 .0005 --cap 12 --jobs 4
+    --prices .002 .0005 --cap 128 --shortlist 5 --jobs 4
 $PY -m apps.voi_combat.report "$OUT"
 ```
 

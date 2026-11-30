@@ -1,5 +1,6 @@
 """Summarize paired fight results; resample starts within each encounter."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -41,6 +42,12 @@ def arm_diagnostics(arms, reference_policy):
     diagnostics = {}
     if 'selector' in arms[0]:
         diagnostics['selector'] = arms[0]['selector']
+    for key in ('decisions_per_turn', 'probes_per_turn'):
+        if all(key in a for a in arms):
+            counts = Counter(n for a in arms for n in a[key])
+            diagnostics[f'{key}_histogram'] = dict(sorted(counts.items()))
+    if 'gpu_requests' in arms[0]:
+        diagnostics['mean_gpu_requests'] = np.mean([a['gpu_requests'] for a in arms])
     if 'elapsed_seconds' in arms[0]:
         diagnostics.update(mean_elapsed_seconds=np.mean([a['elapsed_seconds'] for a in arms]),
                            probe_caps=sum(a['probe_caps'] for a in arms))
@@ -87,10 +94,46 @@ def summarize(rows):
                              counts_by_point[point] - counts_by_point[reference])
 
 
+def single_arms(rows):
+    by_fight = {row['fight_id']: (row['encounter'], row['arms']) for row in rows}
+    if (not rows or len(by_fight) != len(rows) or any(len(arms) != 1 for _, arms in by_fight.values())
+            or len({arm_key(arms[0]) for _, arms in by_fight.values()}) != 1):
+        raise ValueError('expected distinct fights at one operating point')
+    return {fight_id: (encounter, arms[0]) for fight_id, (encounter, arms) in by_fight.items()}
+
+
+def summarize_single(rows, reference_rows=None):
+    current = single_arms(rows)
+    reference = current if reference_rows is None else single_arms(reference_rows)
+    if current.keys() != reference.keys() or any(current[k][0] != reference[k][0] for k in current):
+        raise ValueError('expected identical fight IDs and encounters')
+    encounters, arms = zip(*current.values())
+    baseline = [reference[k][1] for k in current]
+    wins = np.array([[a['win'], b['win']] for a, b in zip(arms, baseline)], dtype=int)
+    counts = bootstrap_win_counts(wins, np.array(encounters))
+    result = summarize_pair(arms, baseline, counts[:, 0] - counts[:, 1])
+    if reference_rows is None:
+        for key in ('reference', 'win_rate_delta', 'paired_bootstrap_95', 'mean_request_delta'):
+            del result[key]
+    else:
+        result['reference_price'] = baseline[0]['price']
+    return result
+
+
+def read_journal(path):
+    with path.open() as f:
+        return [json.loads(line) for line in f]
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', type=Path)
+    parser.add_argument('--reference', type=Path, help='saved single-point baseline journal')
     args = parser.parse_args()
-    with args.results.open() as f:
-        for result in summarize([json.loads(line) for line in f]):
+    rows = read_journal(args.results)
+    if args.reference or (rows and len(rows[0]['arms']) == 1):
+        reference = read_journal(args.reference) if args.reference else None
+        print(json.dumps(summarize_single(rows, reference)))
+    else:
+        for result in summarize(rows):
             print(json.dumps(result))
