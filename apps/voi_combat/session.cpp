@@ -127,33 +127,12 @@ struct Session::Impl {
         return result;
     }
 
-    Json grade(const Json& request) {
-        const auto& node = nodes.at(request.at("slot").get<std::size_t>());
-        const int count = request.at("rollouts").get<int>();
-        if (count < 1) throw std::invalid_argument{"rollouts must be positive"};
-        std::mt19937_64 seeds{request.at("seed").get<std::uint64_t>()};
-        int wins = 0;
-        for (int i = 0; i < count; ++i) {
-            player::Fight continuation{combat::particles(node.state, 1, seeds()).front(), 0};
-            while (!continuation.over() && node.elapsed + continuation.steps() < player::Fight::max_steps) {
-                const auto moves = combat::legal_actions(continuation.state());
-                const auto prediction = eval(continuation.state(), moves);
-                const auto best = std::ranges::max_element(prediction.logits) - prediction.logits.begin();
-                continuation.play(moves.at(best));
-            }
-            wins += continuation.state().outcome == sts::Outcome::PLAYER_VICTORY &&
-                    node.elapsed + continuation.steps() <= player::Fight::max_steps;
-        }
-        return {{"wins", wins}, {"rollouts", count}};
-    }
-
     Json run(const Json& c) {
         if (fight.over() || nodes.empty()) throw std::logic_error{"no active decision"};
         if (c.contains("play")) {
             fight.play(actions.at(c.at("play").get<std::size_t>()));
             return root();
         }
-        if (c.contains("grade")) return grade(c.at("grade"));
         const auto& req = c.at("step");
         const auto node_idx = req.at("node").get<std::size_t>();
         const auto act_idx = req.at("action").get<std::size_t>();
