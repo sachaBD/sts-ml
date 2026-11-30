@@ -13,14 +13,11 @@ class ObservationModel:
     shared_sd: float = .04
     nn_sd: float = .05
     world_sd: float = .12
-    unknown_chance_probability: float = .5
 
     def __post_init__(self):
         scales = (self.shared_sd, self.nn_sd, self.world_sd)
         if any(not isfinite(sd) or sd <= 0 for sd in scales):
             raise ValueError('observation model scales must be finite and positive')
-        if not 0 <= self.unknown_chance_probability <= 1:
-            raise ValueError('invalid first-probe chance probability')
 
     def expected_regret(self, state_value: float) -> float:
         log_regret_scale = -3.151

@@ -42,7 +42,7 @@ class DecisionTableTests(unittest.TestCase):
 
     def test_forecast_stays_centered_near_probability_boundaries(self):
         for center in (0., .01, .50, .99, 1.):
-            results = tuple(possible_observations(ProbePrediction(center, .2, 0., .12, ())))
+            results = tuple(possible_observations(ProbePrediction(center, .2, ())))
             self.assertTrue(all(0 <= r.value <= 1 for r in results))
             self.assertAlmostEqual(sum(r.probability for r in results), 1.)
             self.assertAlmostEqual(sum(r.value * r.probability for r in results), center)
@@ -59,24 +59,23 @@ class DecisionTableTests(unittest.TestCase):
         self.assertGreater(deeper[0], initial[0])
         self.assertEqual(deeper[1], initial[1])
 
-    def test_first_world_and_terminal_observations_match_counterfactuals(self):
-
+    def test_expansion_and_resampling_match_counterfactuals(self):
         for chance, exact, signal in ((False, True, 0.), (False, False, .44),
                                       (True, True, 0.), (True, False, .44)):
             with self.subTest(chance=chance, exact=exact):
                 tree = start_tree(dict(value=.6, logits=(0., -.5)))
-                for _ in range(2 if chance else 1):
-                    step = next(s for s in tree.frontier() if s.action_idx == 0 and s.node_id == 0)
-                    base = estimate_tree(tree)
-                    hypothetical = root_after_eval(tree, EstimateConfig(), base, step, signal,
-                                                   chance=chance, exact=exact)
-                    self.assertEqual(estimate_tree(tree), base)
-                    kwargs = {} if exact else dict(logits=(0.,), actions=('continue',))
-                    record_probe(tree, step, value=signal, chance=chance, terminal=exact, **kwargs)
-                    actual = estimate_tree(tree).nodes[0]
-                    self.assertEqual(hypothetical, actual)
-                    if exact:
-                        self.assertEqual(actual.action_values[0] == 0, not chance)
+                kwargs = {} if exact else dict(logits=(0.,), actions=('continue',))
+                if chance:
+                    observe(tree, 0, 0, value=signal, chance=True, terminal=exact, **kwargs)
+                step = next(s for s in tree.frontier() if s.action_idx == 0 and s.node_id == 0)
+                base = estimate_tree(tree)
+                hypothetical = root_after_eval(tree, EstimateConfig(), base, step, signal, exact=exact)
+                self.assertEqual(estimate_tree(tree), base)
+                record_probe(tree, step, value=signal, chance=chance, terminal=exact, **kwargs)
+                actual = estimate_tree(tree).nodes[0]
+                self.assertEqual(hypothetical, actual)
+                if exact:
+                    self.assertEqual(actual.action_values[0] == 0, not chance)
 
     def test_unresolved_low_value_edge_has_non_degenerate_forecast(self):
 
