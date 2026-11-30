@@ -79,15 +79,19 @@ def collect(args):
             raise RuntimeError('bridge failed')
 
 
-def fit_model(rows):
-    """Use cross-products of independent rollout means to remove rollout sampling variance."""
+def rollout_grades(node, worlds):
+    return np.array([world['wins'] for world in worlds], dtype=float) / node['rollouts']
+
+
+def fit_model(rows, grade_pair=rollout_grades):
+    """Use cross-products of reference grades to remove independent sampling variance."""
     nodes = []
     world_var, nn_mse = [], []
     for node in rows:
         actions = []
         for action in node['actions']:
             worlds = action['worlds']
-            grades = np.array([world['wins'] for world in worlds], dtype=float) / node['rollouts']
+            grades = grade_pair(node, worlds)
             a, b = grades.T
             sampling_var = 0.
             if len(worlds) > 1:

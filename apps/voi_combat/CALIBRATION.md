@@ -44,3 +44,33 @@ Repeat the fit on a separate deck-disjoint calibration panel to check stability;
 if the moments disagree or hit the floor, collect more data before trusting the
 fit. Then run the paired full-fight benchmark on untouched decks to measure wins
 at comparable compute. Do not choose a model on its own calibration grades alone.
+
+## Batched replay pilot
+
+The faster path samples one multi-action state per replay deck, with equal quotas
+per boss. It uses Gumbel continuation values instead of completed fight outcomes.
+Those values share the same evaluator, so the independent world draws estimate
+sampling noise, not shared search or evaluator bias. Do not interpret the fitted
+`nn_sd` as error against ground truth.
+
+Use a completed state-format replay shard and a grader built with the **same
+simulator and codec as the shard**. Matching the codec integer alone does not
+prove compatibility. Build `voi_replay_grade` in that checkout; its model must
+also match the checkout's input encoding. Set the same CUDA/TensorRT loader path
+as for `nn_play` (see `agents.combat.player.play.gpu_environment`).
+
+```sh
+$PY -m apps.voi_combat.replay_calibrate sample "$SHARD" "$PILOT"
+"$GRADER" "$MODEL" "$PILOT/states.bin" < "$PILOT/jobs.jsonl" > "$PILOT/grades.jsonl"
+$PY -m apps.voi_combat.replay_calibrate summarize "$PILOT" > "$PILOT/report.json"
+```
+
+By default the sampler selects 100 decks per boss and reserves 20% of the decks
+for an independent fit. Each job grades the four top moves (or all if fewer),
+using one forced outcome for a deterministic edge or four for a chance edge.
+Nonterminal continuations get two independent searches of 64 simulations each.
+Ten of the same states per boss repeat the forced outcomes at 256 simulations.
+The report compares graded action gaps and top moves across budgets, variability
+between draws, and parameters across splits. Search simulations are a ceiling on
+expansions, not equivalent to inference requests; the grader counts requests
+separately and reports which backend served them.
