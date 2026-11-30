@@ -2,10 +2,15 @@ import unittest
 
 import numpy as np
 
-from .estimation import ObservationModel
+from .estimation import ObservationModel, matched_action_sd
 
 
 class ActionSdTests(unittest.TestCase):
+    def test_zero_regret_uses_the_minimum_action_sd(self):
+        for anchors in ((), (.5,), (.5, .375)):
+            with self.subTest(anchors=anchors):
+                self.assertEqual(matched_action_sd(anchors, 0.), 1e-5)
+
     def test_resolving_every_action_is_worth_the_expected_regret(self):
         model = ObservationModel()
         draws = np.random.default_rng(0).standard_normal((400_000, 3))

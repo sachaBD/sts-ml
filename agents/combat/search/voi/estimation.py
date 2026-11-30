@@ -1,15 +1,11 @@
 """Local model: action value = policy anchor + shared state error + action error."""
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 from math import exp, fsum, isfinite, pi, sqrt
 
 import numpy as np
 from scipy.optimize import brentq
 from scipy.special import ndtr, roots_hermitenorm
-
-_HERMITE_Z, _HERMITE_WEIGHT = roots_hermitenorm(48)
-_HERMITE_WEIGHT /= _HERMITE_WEIGHT.sum()
-_MIN_ACTION_SD, _MAX_ACTION_SD = 1e-5, .5
 
 
 @dataclass(frozen=True)
@@ -37,30 +33,42 @@ class ObservationModel:
         return matched_action_sd(anchors, self.expected_regret(state_value))
 
 
-def decision_gain(anchors: tuple[float, ...], sd: float) -> float:
+@cache
+def _normal_quadrature() -> tuple[np.ndarray, np.ndarray]:
+    points, weights = roots_hermitenorm(48)
+    return points, weights / weights.sum()
+
+
+def _decision_gain(anchors: tuple[float, ...], sd: float) -> float:
     """E[max_a (anchor_a + sd Z_a)] - max_a anchor_a for independent standard normals Z_a."""
-    mu = np.asarray(anchors, dtype=float)
-    lead = (mu[:, None] - mu[None, :]) / sd
-    beats = ndtr(lead[:, :, None] + _HERMITE_Z)
-    beats[np.arange(len(mu)), np.arange(len(mu))] = 1.
-    best_mass = beats.prod(axis=1)
-    return float((((mu[:, None] + sd * _HERMITE_Z) * best_mass) @ _HERMITE_WEIGHT).sum() - mu.max())
+    points, weights = _normal_quadrature()
+    offsets = np.asarray(anchors, dtype=float) - max(anchors)
+    gaps = (offsets[:, None] - offsets[None, :]) / sd
+    beats = ndtr(gaps[:, :, None] + points)
+    actions = np.arange(len(anchors))
+    beats[actions, actions] = 1.
+    probability_best = beats.prod(axis=1)
+    gains = offsets[:, None] + sd * points
+    expected_gain = float(((gains * probability_best) @ weights).sum())
+    # Quadrature can round a near-zero gain below zero.
+    return max(expected_gain, 0.)
 
 
 @lru_cache(maxsize=1 << 14)
 def matched_action_sd(anchors: tuple[float, ...], regret: float) -> float:
+    min_sd, max_sd = 1e-5, .5
     if len(anchors) < 2:
         # A node without a choice is priced like two tied actions: E[max(Z1, Z2)] = 1 / sqrt(pi).
-        return min(_MAX_ACTION_SD, max(_MIN_ACTION_SD, regret * sqrt(pi)))
+        return min(max_sd, max(min_sd, regret * sqrt(pi)))
 
     def residual(sd: float) -> float:
-        return decision_gain(anchors, sd) - regret
+        return _decision_gain(anchors, sd) - regret
 
-    if residual(_MIN_ACTION_SD) >= 0:
-        return _MIN_ACTION_SD
-    if residual(_MAX_ACTION_SD) <= 0:
-        return _MAX_ACTION_SD
-    return brentq(residual, _MIN_ACTION_SD, _MAX_ACTION_SD)
+    if residual(min_sd) >= 0:
+        return min_sd
+    if residual(max_sd) <= 0:
+        return max_sd
+    return brentq(residual, min_sd, max_sd)
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,7 @@ def estimate_action(anchor: float, shared: MeanVariance, evidence: ActionEvidenc
 
 def estimate_actions(anchors: tuple[float, ...], evidence: tuple[ActionEvidence | None, ...],
                      model: ObservationModel, action_sd: float) -> tuple[ActionEstimate, ...]:
-    shared = shared_state_error(anchors, evidence, model, action_sd**2)
-    return tuple(estimate_action(anchor, shared, obs, action_sd**2)
+    action_variance = action_sd**2
+    shared = shared_state_error(anchors, evidence, model, action_variance)
+    return tuple(estimate_action(anchor, shared, obs, action_variance)
                  for anchor, obs in zip(anchors, evidence, strict=True))
