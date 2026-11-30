@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from . import benchmark
+from . import serial as benchmark
 from .report import summarize
 
 

@@ -19,7 +19,7 @@ from agents.combat.search.voi.tree_observations import record_probe, start_tree
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
 
-from .client import exchange
+from ..client import exchange
 
 
 @dataclass(frozen=True)

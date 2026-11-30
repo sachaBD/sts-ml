@@ -8,8 +8,8 @@ from pathlib import Path
 import subprocess
 from time import perf_counter
 
-from .benchmark import bridge_environment, fight_commands, observation_model
-from .client import exchange
+from .serial import bridge_environment, fight_commands, observation_model
+from ..client import exchange
 
 
 def controller(pipe, args, indexed_starts):
