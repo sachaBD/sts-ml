@@ -13,9 +13,12 @@ class ObservationModel:
     shared_sd: float = .04
     nn_sd: float = .05
     world_sd: float = .12
+    fixed_action_sd: float | None = None
 
     def __post_init__(self):
         scales = (self.shared_sd, self.nn_sd, self.world_sd)
+        if self.fixed_action_sd is not None:
+            scales += (self.fixed_action_sd,)
         if any(not isfinite(sd) or sd <= 0 for sd in scales):
             raise ValueError('observation model scales must be finite and positive')
 
@@ -26,7 +29,9 @@ class ObservationModel:
         return exp(log_regret_scale) * (v * (1 - v) + 1e-4) ** regret_power
 
     def action_sd(self, state_value: float, anchors: tuple[float, ...]) -> float:
-        """Action error SD at which resolving every action is worth the node's expected regret."""
+        """Action error SD, fixed or matched to the node's expected regret."""
+        if self.fixed_action_sd is not None:
+            return self.fixed_action_sd
         return matched_action_sd(anchors, self.expected_regret(state_value))
 
 
