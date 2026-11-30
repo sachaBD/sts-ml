@@ -61,6 +61,7 @@ class Starts:
     excluded_relics: tuple[str, ...] = ()  # decks holding any of these are left out of the pool
     excluded_cards: tuple[str, ...] = ()  # decks holding any of these are left out of the pool
     random_boss: bool = False  # meet a uniformly drawn boss of the start's act instead of the deck's encounter
+    balance_acts: bool = False  # each act's decks share an equal part of the draw
 
     def __post_init__(self):
         for names, known in ((self.excluded_potions, POTIONS), (self.excluded_relics, RELICS), (self.excluded_cards, CARDS)):
@@ -68,7 +69,8 @@ class Starts:
                 raise ValueError(f'unknown names: {unknown}')
 
     def draw(self, pool, name, n, weights=None):
-        """Draw with replacement (uniformly unless weighted), excluding forbidden decks, then vary starts."""
+        """Draw with replacement (uniformly unless weighted; with balance_acts each act shares equally), excluding forbidden
+        decks, then vary starts."""
         if self.excluded_relics or self.excluded_cards:
             kept = [i for i, d in enumerate(pool) if not self.excludes(d['start'])]
             pool = [pool[i] for i in kept]
@@ -76,6 +78,12 @@ class Starts:
                 weights = [weights[i] for i in kept]
             if not pool:
                 raise ValueError('every deck in the pool holds an excluded relic or card')
+        if self.balance_acts:
+            weights = [1.0] * len(pool) if weights is None else weights
+            totals = {}
+            for d, w in zip(pool, weights):
+                totals[d['start']['act']] = totals.get(d['start']['act'], 0.0) + w
+            weights = [w / totals[d['start']['act']] for d, w in zip(pool, weights)]
         rng = random.Random(name)
         picks = rng.choices(pool, weights=weights, k=n)
         fights = [seeded(deck, f'{name}:{deck["fight_id"]}:{i}') for i, deck in enumerate(picks)]
