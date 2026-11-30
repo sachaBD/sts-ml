@@ -3,7 +3,7 @@ import unittest
 from .decision_table import PlayRow, ProbeRow, build_decision_table, choose_row
 from .information_value import (PossibleObservation, ProbePrediction, expected_root_uplift,
                                 possible_observations, predict_probe)
-from .tree_estimates import EstimateConfig, estimate_tree, root_after_eval
+from .tree_estimates import EstimateConfig, estimate_tree, forecast_root_values, root_after_eval
 from .tree_observations import record_probe, start_tree
 
 
@@ -69,7 +69,10 @@ class DecisionTableTests(unittest.TestCase):
                     observe(tree, 0, 0, value=signal, chance=True, terminal=exact, **kwargs)
                 step = next(s for s in tree.frontier() if s.action_idx == 0 and s.node_id == 0)
                 base = estimate_tree(tree)
-                hypothetical = root_after_eval(tree, EstimateConfig(), base, step, signal, exact=exact)
+                config = EstimateConfig()
+                hypothetical = root_after_eval(tree, config, base, step, signal, exact=exact)
+                self.assertEqual(forecast_root_values(tree, config, base, step, (signal,), exact=exact),
+                                 (hypothetical.value,))
                 self.assertEqual(estimate_tree(tree), base)
                 record_probe(tree, step, value=signal, chance=chance, terminal=exact, **kwargs)
                 actual = estimate_tree(tree).nodes[0]

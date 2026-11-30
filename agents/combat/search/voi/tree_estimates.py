@@ -113,3 +113,69 @@ def root_after_eval(tree: SearchTree, config: EstimateConfig, base: TreeEstimate
     unchanged = {node.id: base.nodes[node.id] for node in tree.nodes if node.id not in affected}
     estimate = _node_estimator(tree, config, edge_overrides={parent.id: revised_edges}, unchanged=unchanged)
     return estimate(0)
+
+
+def forecast_root_values(tree: SearchTree, config: EstimateConfig, base: TreeEstimate, step: Step,
+                         signals: Sequence[float], *, exact: bool = False) -> tuple[float, ...]:
+    """Back up a set of mutually exclusive outcomes through the same affected sub-DAG."""
+    model = config.observation_model
+    raw_values = tuple(node.value for node in tree.nodes)
+    affected = set(tree.ancestors(step.node_id))
+
+    @cache
+    def forecast(node_id):
+        if node_id not in affected:
+            return (base.nodes[node_id].value,) * len(signals)
+        node = tree.nodes[node_id]
+        anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
+                        for edge in node.edges)
+        variance = model.action_sd(node.value, anchors)**2
+        # Each evidence row is (raw values, backed values, observation variance). Except
+        # for the probed edge, only the backed values can change across outcomes.
+        evidence = []
+        for i, edge in enumerate(node.edges):
+            if node_id == step.node_id and i == step.edge_idx:
+                if step.kind == 'sample':
+                    samples = tuple(edge.samples.values())
+                    count = len(samples) + 1
+                    raw = tuple(s.value for s in samples)
+                    backed = tuple(forecast(s.child) if s.child is not None else (s.value,) * len(signals)
+                                   for s in samples)
+                    initial = tuple(fsum((*raw, v)) / count for v in signals)
+                    continuation = tuple(fsum((*values, v)) / count
+                                         for values, v in zip(zip(*backed), signals)) if backed else signals
+                    noise = model.world_sd**2 / count + model.nn_sd**2 * (
+                        sum(not s.exact for s in samples) + (not exact)) / count**2
+                else:
+                    initial = continuation = signals
+                    noise = 0. if exact else model.nn_sd**2
+            else:
+                if edge.samples:
+                    samples = tuple(edge.samples.values())
+                    count = len(samples)
+                    initial = (fsum(s.value for s in samples) / count,) * len(signals)
+                    backed = [forecast(s.child) if s.child is not None else (s.value,) * len(signals) for s in samples]
+                    continuation = tuple(fsum(values) / count for values in zip(*backed))
+                    noise = model.world_sd**2 / count + model.nn_sd**2 * sum(not s.exact for s in samples) / count**2
+                elif edge.child is not None:
+                    initial = (raw_values[edge.child],) * len(signals)
+                    continuation = forecast(edge.child)
+                    noise = model.nn_sd**2
+                elif edge.outcome_value is not None:
+                    initial = continuation = (edge.outcome_value,) * len(signals)
+                    noise = 0. if edge.exact else model.nn_sd**2
+                else:
+                    evidence.append(None)
+                    continue
+            precision = 1 / (variance + noise)
+            evidence.append((initial, continuation, precision, variance / (variance + noise)))
+        observed = tuple((anchor, row) for anchor, row in zip(anchors, evidence) if row is not None)
+        precision = 1 / model.shared_sd**2 + fsum(row[2] for _, row in observed)
+        shared = tuple(fsum((row[0][i] - anchor) * row[2] for anchor, row in observed) / precision
+                       for i in range(len(signals)))
+        return tuple(max((unresolved_prior(anchor + error) if row is None else
+                          probability((1 - row[3]) * (anchor + error) + row[3] * row[1][i])
+                          for anchor, row in zip(anchors, evidence)), default=node.value)
+                     for i, error in enumerate(shared))
+
+    return forecast(0)
