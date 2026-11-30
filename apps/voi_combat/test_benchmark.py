@@ -20,12 +20,12 @@ class CombatBenchmarkTests(unittest.TestCase):
     def test_voi_probe_can_change_the_committed_move(self):
         start = {'seed': 12}
         root = {'value': .5, 'logits': [0., -.1]}
-        probe = {'value': 1., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
+        probe = {'value': 0., 'chance': False, 'turn': 0, 'slot': 1, 'terminal': True, 'requests': 0}
         result = {'win': True, 'requests': 1, 'gpu_requests': 0, 'capped': False}
         with patch.object(benchmark, 'exchange', side_effect=[root, probe, result]) as exchange:
             arm = benchmark.play(None, start, price=0., cap=1)
         self.assertEqual([call.args[1] for call in exchange.call_args_list], [
-            start, {'step': {'node': 0, 'action': 1, 'world': 0}}, {'play': 1},
+            start, {'step': {'node': 0, 'action': 0, 'world': 0}}, {'play': 1},
         ])
         self.assertEqual(arm['switches'], 1)
         self.assertEqual(arm['probes'], 1)

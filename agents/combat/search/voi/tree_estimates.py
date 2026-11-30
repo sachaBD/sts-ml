@@ -68,7 +68,7 @@ def _estimate_node(node: Node, edges: Sequence[Edge], children: Mapping[int, Nod
     anchors = tuple(unresolved_prior(action_value_prior(node.value, edge.logit_gap, config.prior_scale))
                     for edge in edges)
     evidence = tuple(action_evidence(edge, children, raw_values, model) for edge in edges)
-    actions = estimate_actions(anchors, evidence, model)
+    actions = estimate_actions(anchors, evidence, model, model.action_sd(node.value, anchors))
     values = tuple(action.play_value for action in actions)
     return NodeEstimate(max(values, default=node.value), values, tuple(a.latent_value for a in actions))
 
@@ -98,16 +98,15 @@ def estimate_tree(tree: SearchTree, config: EstimateConfig = EstimateConfig()) -
 
 
 def root_after_eval(tree: SearchTree, config: EstimateConfig, base: TreeEstimate, step: Step,
-                    observed_value: float, *, chance: bool | None = None, exact: bool = False) -> NodeEstimate:
+                    observed_value: float, *, exact: bool = False) -> NodeEstimate:
     """Back up a synthetic observation with the same estimator used for recorded evidence."""
     parent = tree.nodes[step.node_id]
     edge = parent.edges[step.edge_idx]
-    chance = step.kind == 'sample' if chance is None else chance
-    if chance and parent.world < 0:
+    if step.kind == 'sample':
         sample = WorldSample(observed_value, exact=exact)
         revised_edge = replace(edge, samples={**edge.samples, step.world: sample})
     else:
-        revised_edge = replace(edge, outcome_value=observed_value, exact=exact, sampled_in_bound_world=chance)
+        revised_edge = replace(edge, outcome_value=observed_value, exact=exact)
     revised_edges = list(parent.edges)
     revised_edges[step.edge_idx] = revised_edge
     affected = set(tree.ancestors(step.node_id))

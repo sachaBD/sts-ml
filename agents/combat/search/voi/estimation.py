@@ -1,22 +1,71 @@
 """Local model: action value = policy anchor + shared state error + action error."""
 from dataclasses import dataclass
-from math import fsum, isfinite
+from functools import cache, lru_cache
+from math import exp, fsum, isfinite, pi, sqrt
+
+import numpy as np
+from scipy.optimize import brentq
+from scipy.special import ndtr, roots_hermitenorm
 
 
 @dataclass(frozen=True)
 class ObservationModel:
     shared_sd: float = .04
-    action_sd: float = .04
     nn_sd: float = .05
     world_sd: float = .12
-    unknown_chance_probability: float = .5
 
     def __post_init__(self):
-        scales = (self.shared_sd, self.action_sd, self.nn_sd, self.world_sd)
+        scales = (self.shared_sd, self.nn_sd, self.world_sd)
         if any(not isfinite(sd) or sd <= 0 for sd in scales):
             raise ValueError('observation model scales must be finite and positive')
-        if not 0 <= self.unknown_chance_probability <= 1:
-            raise ValueError('invalid first-probe chance probability')
+
+    def expected_regret(self, state_value: float) -> float:
+        log_regret_scale = -3.151
+        regret_power = .679
+        v = probability(state_value)
+        return exp(log_regret_scale) * (v * (1 - v) + 1e-4) ** regret_power
+
+    def action_sd(self, state_value: float, anchors: tuple[float, ...]) -> float:
+        """Action error SD at which resolving every action is worth the node's expected regret."""
+        return matched_action_sd(anchors, self.expected_regret(state_value))
+
+
+@cache
+def _normal_quadrature() -> tuple[np.ndarray, np.ndarray]:
+    points, weights = roots_hermitenorm(48)
+    return points, weights / weights.sum()
+
+
+def _decision_gain(anchors: tuple[float, ...], sd: float) -> float:
+    """E[max_a (anchor_a + sd Z_a)] - max_a anchor_a for independent standard normals Z_a."""
+    points, weights = _normal_quadrature()
+    offsets = np.asarray(anchors, dtype=float) - max(anchors)
+    gaps = (offsets[:, None] - offsets[None, :]) / sd
+    beats = ndtr(gaps[:, :, None] + points)
+    actions = np.arange(len(anchors))
+    beats[actions, actions] = 1.
+    probability_best = beats.prod(axis=1)
+    gains = offsets[:, None] + sd * points
+    expected_gain = float(((gains * probability_best) @ weights).sum())
+    # Quadrature can round a near-zero gain below zero.
+    return max(expected_gain, 0.)
+
+
+@lru_cache(maxsize=1 << 14)
+def matched_action_sd(anchors: tuple[float, ...], regret: float) -> float:
+    min_sd, max_sd = 1e-5, .5
+    if len(anchors) < 2:
+        # A node without a choice is priced like two tied actions: E[max(Z1, Z2)] = 1 / sqrt(pi).
+        return min(max_sd, max(min_sd, regret * sqrt(pi)))
+
+    def residual(sd: float) -> float:
+        return _decision_gain(anchors, sd) - regret
+
+    if residual(min_sd) >= 0:
+        return min_sd
+    if residual(max_sd) <= 0:
+        return max_sd
+    return brentq(residual, min_sd, max_sd)
 
 
 @dataclass(frozen=True)
@@ -48,10 +97,10 @@ def unresolved_prior(value: float) -> float:
 
 
 def shared_state_error(anchors: tuple[float, ...], evidence: tuple[ActionEvidence | None, ...],
-                       model: ObservationModel) -> MeanVariance:
+                       model: ObservationModel, action_variance: float) -> MeanVariance:
     # Integrate out the action error. Each action contributes one likelihood,
     # regardless of how many worlds were combined into its observation.
-    residuals = tuple((obs.initial_value - anchor, 1 / (model.action_sd**2 + obs.observation_variance))
+    residuals = tuple((obs.initial_value - anchor, 1 / (action_variance + obs.observation_variance))
                       for anchor, obs in zip(anchors, evidence, strict=True) if obs is not None)
     posterior_precision = 1 / model.shared_sd**2 + fsum(precision for _, precision in residuals)
     posterior_mean = fsum(error * precision for error, precision in residuals) / posterior_precision
@@ -74,7 +123,8 @@ def estimate_action(anchor: float, shared: MeanVariance, evidence: ActionEvidenc
 
 
 def estimate_actions(anchors: tuple[float, ...], evidence: tuple[ActionEvidence | None, ...],
-                     model: ObservationModel) -> tuple[ActionEstimate, ...]:
-    shared = shared_state_error(anchors, evidence, model)
-    return tuple(estimate_action(anchor, shared, obs, model.action_sd**2)
+                     model: ObservationModel, action_sd: float) -> tuple[ActionEstimate, ...]:
+    action_variance = action_sd**2
+    shared = shared_state_error(anchors, evidence, model, action_variance)
+    return tuple(estimate_action(anchor, shared, obs, action_variance)
                  for anchor, obs in zip(anchors, evidence, strict=True))
