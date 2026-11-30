@@ -6,7 +6,7 @@ import hashlib
 import random
 from statistics import NormalDist
 
-from sts_lightspeed.enums import CARDS, POTIONS, RELICS
+from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
 
 MASK = (1 << 64) - 1
 # A normal draw lies beyond this many standard deviations half the time.
@@ -22,6 +22,9 @@ IRONCLAD_POTIONS = (
           'GAMBLERS_BREW', 'LIQUID_BRONZE', 'LIQUID_MEMORIES', 'REGEN_POTION')),
     (10, ('CULTIST_POTION', 'ENTROPIC_BREW', 'FAIRY_POTION', 'FRUIT_JUICE', 'HEART_OF_IRON', 'SNECKO_OIL')),
 )
+# Each act's bosses; act 4's is the Heart (Shield and Spear is an elite).
+ACT_BOSSES = {1: ('SLIME_BOSS', 'THE_GUARDIAN', 'HEXAGHOST'), 2: ('AUTOMATON', 'COLLECTOR', 'CHAMP'),
+              3: ('AWAKENED_ONE', 'TIME_EATER', 'DONU_AND_DECA'), 4: ('THE_HEART',)}
 # Empty potion slots entering Champ, fit by eye to ~8.1k A20 Ironclad wins (Mega Crit run histories).
 EMPTY_SLOTS = {0: 0.75, 1: 0.15, 2: 0.07, 3: 0.03}
 
@@ -57,6 +60,7 @@ class Starts:
     excluded_potions: tuple[str, ...] = ()  # never drawn into potion slots
     excluded_relics: tuple[str, ...] = ()  # decks holding any of these are left out of the pool
     excluded_cards: tuple[str, ...] = ()  # decks holding any of these are left out of the pool
+    random_boss: bool = False  # meet a uniformly drawn boss of the start's act instead of the deck's encounter
 
     def __post_init__(self):
         for names, known in ((self.excluded_potions, POTIONS), (self.excluded_relics, RELICS), (self.excluded_cards, CARDS)):
@@ -90,6 +94,8 @@ class Starts:
         jitter_hp(start, rng, self.hp_jitter)
         if self.potions:
             fill_potions(start, rng, self.excluded_potions)
+        if self.random_boss:
+            start['encounter'] = ENCOUNTERS.index(rng.choice(ACT_BOSSES[start['act']]))
 
 
 def jitter_hp(start, rng, median):

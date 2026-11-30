@@ -1,7 +1,7 @@
 """Invariants of starts drawn from a pool, for any pool, name and variation."""
 import unittest
 
-from sts_lightspeed.enums import CARDS, POTIONS
+from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS
 
 from .starts import EMPTY_POTION_SLOT, POTION_BELT, Starts
 
@@ -55,6 +55,14 @@ class DrawInvariants(unittest.TestCase):
             kept = [i for i, d in enumerate(POOL) if not starts.excludes(d['start'])]
             self.assertEqual(starts.draw(POOL, 'ns:1', 300, weights=[1, 2, 3]),
                              starts.draw([POOL[i] for i in kept], 'ns:1', 300, weights=[i + 1 for i in kept]))
+
+    def test_random_boss_draws_every_boss_of_the_starts_act(self):
+        bosses = {1: {'SLIME_BOSS', 'THE_GUARDIAN', 'HEXAGHOST'}, 4: {'THE_HEART'}}
+        pool = [dict(fight_id=f'act{act}', start=dict(POOL[0]['start'], act=act, encounter=0)) for act in bosses]
+        met = {act: set() for act in bosses}
+        for f in Starts(random_boss=True).draw(pool, 'ns:1', 300):
+            met[f['start']['act']].add(ENCOUNTERS[f['start']['encounter']])
+        self.assertEqual(met, bosses)
 
     def test_unknown_exclusions_are_rejected(self):
         for excluded in (dict(excluded_potions=('PURITY',)), dict(excluded_relics=('PURITY',)),
