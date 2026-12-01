@@ -4,6 +4,7 @@
 #include "sim/search/Action.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <type_traits>
@@ -22,6 +23,7 @@ struct Query {
 struct Evaluation {
     WinProbability value;
     std::vector<float> logits;
+    std::optional<float> winning_hp_fraction{};  // E[HP fraction * won], not conditioned on victory
 };
 
 struct Result {
