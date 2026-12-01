@@ -42,6 +42,25 @@ TEST(VoiSearch, WithoutProbesItPlaysAndTargetsTheNetworkPolicy) {
     for (std::size_t i = 1; i < result.policy.size(); ++i) EXPECT_NEAR(result.policy[i], rest, 1e-6);
 }
 
+TEST(VoiSearch, SamplingFollowsThePolicyIncludingActionsOutsideTheShortlist) {
+    const auto state = stsrl::scenarios::jaw_worm(7);
+    auto config = settings(1);
+    config.shortlist = 1;
+    std::mt19937_64 random{1};
+    const auto greedy = run(*voi::factory(config)(state, 0, random), even);
+    ASSERT_GT(greedy.actions.size(), 1);
+    config.root_choice = RootChoice::sample;
+    const auto factory = voi::factory(config);
+    constexpr int draws = 512;
+    int leading = 0;
+    for (int i = 0; i < draws; ++i) {
+        const auto sampled = run(*factory(state, 0, random), even);
+        ASSERT_EQ(sampled.policy, greedy.policy);
+        leading += sampled.action == greedy.action;
+    }
+    EXPECT_NEAR(double(leading) / draws, greedy.policy.front(), .10);
+}
+
 TEST(VoiSearch, ProbesStayWithinTheCap) {
     const auto state = stsrl::scenarios::jaw_worm(7);
     for (const int cap : {0, 1, 5}) {

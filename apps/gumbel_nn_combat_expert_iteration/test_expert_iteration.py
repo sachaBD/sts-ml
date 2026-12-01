@@ -173,17 +173,23 @@ class ExpertIterationInvariants(unittest.TestCase):
         for p in self.evaluations():
             self.assertEqual(p['fights'], [dict(fight_id='t', start={})])
 
-    def test_sift_sieve_samples_in_self_play_and_is_greedy_in_evaluation(self):
+    def assert_root_choice_by_stage(self, algorithm):
         config = CONFIG
         for section in ('search', 'evaluation.sets.search'):
             begin = config.index(f'[{section}]')
             end = config.find('\n[', begin)
             if end == -1:
                 end = len(config)
-            config = config[:begin] + f'[{section}]\nalgorithm = "sift-sieve"\n' + config[end:]
+            config = config[:begin] + f'[{section}]\nalgorithm = "{algorithm}"\n' + config[end:]
         self.run_loop(config=config)
         self.assertEqual({p['search']['root_choice'] for p in self.self_play()}, {'sample'})
         self.assertEqual({p['search']['root_choice'] for p in self.evaluations()}, {'argmax'})
+
+    def test_sift_sieve_samples_in_self_play_and_is_greedy_in_evaluation(self):
+        self.assert_root_choice_by_stage('sift-sieve')
+
+    def test_voi_samples_in_self_play_and_is_greedy_in_evaluation(self):
+        self.assert_root_choice_by_stage('voi')
 
     def test_evaluation_keeps_its_mix_while_self_play_decays(self):
         config = (CONFIG.replace('every = 0', 'every = 1')

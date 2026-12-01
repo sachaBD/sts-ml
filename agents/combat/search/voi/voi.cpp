@@ -391,7 +391,10 @@ private:
         for (auto& x : z) sum += (x = std::exp(x - top));
         std::vector<float> policy;
         for (const double x : z) policy.push_back(float(x / sum));
-        result_.emplace(Result{root_actions_[root.edges[best].action], root_actions_, std::move(policy),
+        const auto selected = s_.root_choice == RootChoice::sample
+            ? std::discrete_distribution<std::size_t>(policy.begin(), policy.end())(random_)
+            : root.edges[best].action;
+        result_.emplace(Result{root_actions_[selected], root_actions_, std::move(policy),
                                float(base[0].value)});
     }
 

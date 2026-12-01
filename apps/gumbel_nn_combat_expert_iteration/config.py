@@ -64,7 +64,9 @@ def self_play_search(search, it):
 
 
 def _with_root_choice(search, choice):
-    return {**search, 'root_choice': choice} if search.get('algorithm') == 'sift-sieve' else search
+    if search.get('algorithm') in ('sift-sieve', 'voi'):
+        return {**search, 'root_choice': choice}
+    return search
 
 
 def evaluation_search(search):

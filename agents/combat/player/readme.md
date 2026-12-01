@@ -12,6 +12,11 @@ interfaces:
 `Decision` joins one search to the network. `Episodes` (`episodes.hpp`) hands fights to infra as `infra::Episode`s, so infra
 batches the network calls of every fight in flight ([infra's contract](../../../infra/workers/readme.md)).
 
+With `[search].algorithm = "voi"`, `root_choice = "argmax"` (the default) plays the shortlisted action with
+the highest backed-up value. `root_choice = "sample"` draws from the search's policy target over all legal
+actions, including those outside the probe shortlist. Expert iteration uses `sample` for self-play and
+`argmax` for evaluation.
+
 ## Why a separate process
 
 Each play stage is a fresh `nn_play` process: it gets a fresh CUDA context, never shares the GPU with the
