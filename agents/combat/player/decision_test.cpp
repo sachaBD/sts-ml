@@ -129,3 +129,16 @@ TEST(Decision, NeverResendsARequestThePreviousDecisionSent) {
     }
     EXPECT_GT(reused, 0);
 }
+
+TEST(NetworkEvaluator, HpExpectationWeightsOnlyVictoryBins) {
+    constexpr int losses = layout::outcome::loss_bins, wins = layout::outcome::win_bins;
+    stsrl::infra::Prediction prediction{0.5f, {}};
+    EXPECT_FALSE(NetworkEvaluator::answer(prediction).winning_hp_fraction);
+    prediction.outcome.resize(losses + wins);
+    prediction.outcome.front() = 0.5f;
+    prediction.outcome[losses] = 0.125f;
+    prediction.outcome.back() = 0.375f;
+    const auto hp = NetworkEvaluator::answer(prediction).winning_hp_fraction;
+    ASSERT_TRUE(hp);
+    EXPECT_FLOAT_EQ(*hp, (0.125 * 0.5 + 0.375 * (wins - 0.5)) / wins);
+}

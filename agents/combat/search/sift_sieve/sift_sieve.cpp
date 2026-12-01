@@ -22,7 +22,7 @@ public:
     void evaluated(std::span<const Evaluation> answers) override {
         if (result_ || answers.size() != 1 || answers[0].logits.size() != actions_.size())
             throw std::invalid_argument{"sift-sieve: needs one root prediction in legal action order"};
-        const auto& [value, logits] = answers[0];
+        const auto& logits = answers.front().logits;
         if (!std::ranges::all_of(logits, [](float logit) { return std::isfinite(logit); }))
             throw std::invalid_argument{"sift-sieve: nonfinite policy logit"};
         const auto best = std::ranges::max_element(logits);
@@ -36,7 +36,7 @@ public:
         std::vector<float> policy;
         policy.reserve(weights.size());
         for (double weight : weights) policy.push_back(float(weight / sum));
-        result_.emplace(Result{actions_[selected], actions_, std::move(policy), value});
+        result_.emplace(Result{actions_[selected], actions_, std::move(policy), answers.front().value});
     }
 
     Result result() const override {
