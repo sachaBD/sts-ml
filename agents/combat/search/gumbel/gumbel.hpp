@@ -1,7 +1,7 @@
 #pragma once
 // Gumbel MuZero (Danihelka et al. 2022; as mctx gumbel_muzero_policy) over the real simulator.
 // Root: Gumbel top-k and Sequential Halving. Interior: deterministic improved-policy selection.
-#include "agents/combat/search/search.hpp"
+#include "agents/combat/search/reward.hpp"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -20,6 +20,7 @@ public:
         std::uint64_t world_draw = 0;  // which particle worlds are sampled; a turn's searches share a draw
         bool record_worlds = false;  // record per-world visit counts on each graph link (off in self-play)
         double sieve_gain = 0;  // above 0: 4x stages from 16 sims up to simulations, continuing iff VoS >= sieve_gain * delta / 1000
+        CombatReward reward;
     };
 
     // Unvisited edges are unknown; a chance report cannot be downgraded by another particle.

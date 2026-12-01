@@ -271,6 +271,8 @@ class InferenceServer {
     static void validate(const Request& item, const Prediction& p) {
         const auto& tokens = *item.input.tokens;
         bool finite = std::isfinite(p.value) && p.value >= 0 && p.value <= 1;
+        if (p.winning_hp_fraction)
+            finite = finite && *p.winning_hp_fraction >= 0 && *p.winning_hp_fraction <= 1;
         for (float x : p.logits) finite = finite && std::isfinite(x);
         if (finite && p.logits.size() == std::size_t(tokens.actions)) return;
         std::ostringstream message;

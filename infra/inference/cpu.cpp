@@ -24,9 +24,11 @@ public:
         const auto shape = type.GetTensorTypeAndShapeInfo().GetShape();
         if (shape.size() != 3 || shape[2] <= 0) throw std::invalid_argument{"cpu backend: input must be [batch, tokens, width]"};
         width_ = int(shape[2]);
-        for (std::size_t i = 0; i < session_.GetOutputCount(); ++i)
-            if (std::string{session_.GetOutputNameAllocated(i, Ort::AllocatorWithDefaultOptions{}).get()} == "thinking")
-                has_thinking_ = true;
+        for (std::size_t i = 0; i < session_.GetOutputCount(); ++i) {
+            const std::string name{session_.GetOutputNameAllocated(i, Ort::AllocatorWithDefaultOptions{}).get()};
+            if (name == "thinking") thinking_ = add_output("thinking");
+            if (name == "winning_hp_fraction") winning_hp_ = add_output("winning_hp_fraction");
+        }
     }
 
     std::string name() const override { return "cpu"; }
@@ -57,6 +59,11 @@ public:
     }
 
 private:
+    std::size_t add_output(const char* name) {
+        outputs_.push_back(name);
+        return outputs_.size() - 1;
+    }
+
     std::vector<Prediction> run(std::span<const Tokens* const> rows) {
         int longest = 0;
         for (const auto* t : rows) longest = std::max(longest, t->count);
@@ -67,24 +74,31 @@ private:
         const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         auto tensor = Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), shape.data(), shape.size());
         constexpr std::array<const char*, 1> inputs{"tokens"};
-        constexpr std::array<const char*, 3> outputs{"value", "logits", "thinking"};
-        auto result = session_.Run(Ort::RunOptions{nullptr}, inputs.data(), &tensor, 1, outputs.data(), has_thinking_ ? 3 : 2);
+        auto result = session_.Run(Ort::RunOptions{nullptr}, inputs.data(), &tensor, 1, outputs_.data(), outputs_.size());
         const float* value = result[0].GetTensorData<float>();
         const float* logits = result[1].GetTensorData<float>();
         std::size_t rounds = 0;
-        if (has_thinking_) {
-            const auto dims = result[2].GetTensorTypeAndShapeInfo().GetShape();
+        if (thinking_) {
+            const auto dims = result[*thinking_].GetTensorTypeAndShapeInfo().GetShape();
             if (dims.size() != 2 || dims[0] != std::int64_t(rows.size()))
                 throw std::invalid_argument{"thinking must be [batch, rounds]"};
             rounds = std::size_t(dims[1]);
+        }
+        const float* hp = nullptr;
+        if (winning_hp_) {
+            const auto& output = result[*winning_hp_];
+            if (output.GetTensorTypeAndShapeInfo().GetShape() != std::vector<std::int64_t>{std::ssize(rows)})
+                throw std::invalid_argument{"winning_hp_fraction must be [batch]"};
+            hp = output.GetTensorData<float>();
         }
         std::vector<Prediction> out;
         out.reserve(rows.size());
         for (std::size_t b = 0; b < rows.size(); ++b) {
             const float* row = logits + b * longest;
             out.push_back({value[b], {row + rows[b]->count - rows[b]->actions, row + rows[b]->count}});
+            if (hp) out.back().winning_hp_fraction = hp[b];
             if (rounds) {
-                const float* gains = result[2].GetTensorData<float>() + b * rounds;
+                const float* gains = result[*thinking_].GetTensorData<float>() + b * rounds;
                 out.back().thinking.assign(gains, gains + rounds);
             }
         }
@@ -95,7 +109,8 @@ private:
     Ort::Session session_{nullptr};  // Run is safe to call concurrently, so lanes share it
     const int lanes_, batch_;
     int width_ = 0;
-    bool has_thinking_ = false;
+    std::vector<const char*> outputs_{"value", "logits"};
+    std::optional<std::size_t> thinking_, winning_hp_;
 };
 }  // namespace
 

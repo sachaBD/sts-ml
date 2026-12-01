@@ -4,6 +4,7 @@
 #include "sim/search/Action.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <type_traits>
@@ -11,7 +12,6 @@
 
 namespace stsrl::search {
 using sts::search::Action;
-using WinProbability = float;
 
 // The search owns what a Query views until it is evaluated; logits answer its actions in the same order.
 struct Query {
@@ -20,15 +20,16 @@ struct Query {
 };
 
 struct Evaluation {
-    WinProbability value;
+    float value;  // network win probability
     std::vector<float> logits;
+    std::optional<float> winning_hp_fraction{};  // E[HP fraction * won], not conditioned on victory
 };
 
 struct Result {
     Action action;
     std::vector<Action> actions;
     std::vector<float> policy;
-    WinProbability value;
+    float value;  // backed-up search objective
 };
 
 class CombatSearch {

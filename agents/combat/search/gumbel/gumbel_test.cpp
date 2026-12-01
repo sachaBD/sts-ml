@@ -1,5 +1,5 @@
 // Gumbel invariants against fake evaluators: no network, so every expectation follows from the search alone.
-#include "agents/combat/search/gumbel/gumbel.hpp"
+#include "agents/combat/search/config.hpp"
 #include "environments/combat/public.hpp"
 #include "environments/combat/scenarios/jaw_worm.hpp"
 #include <gtest/gtest.h>
@@ -670,4 +670,70 @@ TEST(GumbelSieve, RespectsBudgetCapAndProducesValidPolicy) {
     EXPECT_LE(queries, s.simulations + 1);
     EXPECT_NEAR(std::accumulate(r.policy.begin(), r.policy.end(), 0.0), 1.0, 1e-5);
     EXPECT_NE(std::ranges::find(r.actions, r.action), r.actions.end());
+}
+
+TEST(CombatReward, EndingHpNotMaxHpDeterminesTerminalReward) {
+    auto state = stsrl::scenarios::jaw_worm(7);
+    const CombatReward reward{.win_bonus = 4, .hp_weight = 1, .boss_hp_divisor = 4};
+    state.outcome = sts::Outcome::PLAYER_VICTORY;
+    state.player.curHp = 50;
+    state.player.maxHp = 80;
+    const double regular = reward.terminal(state);
+    state.player.maxHp = 100;
+    EXPECT_DOUBLE_EQ(reward.terminal(state), regular);
+    state.encounter = sts::MonsterEncounter::CHAMP;
+    EXPECT_DOUBLE_EQ(reward.terminal(state) - reward.win_bonus,
+                     (regular - reward.win_bonus) / reward.boss_hp_divisor);
+    state.encounter = sts::MonsterEncounter::THE_HEART;
+    EXPECT_DOUBLE_EQ(reward.terminal(state), regular);
+    state.player.curHp = state.player.maxHp = 120;
+    EXPECT_GT(reward.terminal(state) - reward.win_bonus, reward.hp_weight);
+    state.outcome = sts::Outcome::PLAYER_LOSS;
+    EXPECT_DOUBLE_EQ(reward.terminal(state), 0);
+}
+
+TEST(Gumbel, HpRewardUsesTheNetworkExpectationAndExactTerminalHp) {
+    auto root = stsrl::scenarios::jaw_worm(7);
+    root.monsters.arr[0].curHp = 1;
+    auto s = settings();
+    s.reward = {.win_bonus = 4, .hp_weight = 1, .boss_hp_divisor = 4};
+    Gumbel search{root, s, 1};
+    const auto result = run(search, [](const Query& q) {
+        auto e = flat(q);
+        e.winning_hp_fraction = 0.25f;
+        return e;
+    });
+    const auto graph = search.graph();
+    const auto entry = std::ranges::find(graph.nodes, graph.root, &Gumbel::Graph::Node::observation);
+    ASSERT_NE(entry, graph.nodes.end());
+    EXPECT_DOUBLE_EQ(entry->evaluation_value, s.reward.win_bonus / 2 + root.player.maxHp / 400.0);
+    ASSERT_TRUE(wins_now(root, result.action));
+    const double expected_win = s.reward.win_bonus + double(root.player.curHp) / 100;
+    EXPECT_FLOAT_EQ(result.value, expected_win);
+}
+
+TEST(Gumbel, HpRewardRejectsWinOnlyPredictions) {
+    auto s = settings();
+    s.reward.hp_weight = 1;
+    Gumbel search{stsrl::scenarios::jaw_worm(7), s, 1};
+    EXPECT_THROW(run(search, flat), std::invalid_argument);
+}
+
+TEST(CombatReward, RolloutMixInterpolatesTheReward) {
+    auto root = stsrl::scenarios::jaw_worm(7);
+    root.monsters.arr[0].curHp = 1;
+    auto run_with_mix = [&](double mix) {
+        const SearchConfig config{.sims = 0, .particles = 1, .gumbel_scale = 0, .rollout_mix = mix,
+                                  .reward = {.win_bonus = 4, .hp_weight = 1, .boss_hp_divisor = 4}};
+        std::mt19937_64 random{1};
+        const auto search = config.create(root, 0, random);
+        return run(*search.search, [](const Query& q) {
+            auto e = flat(q);
+            e.winning_hp_fraction = 0.25f;
+            return e;
+        }).value;
+    };
+    const float rollout = run_with_mix(1);
+    EXPECT_GT(rollout, 4);
+    EXPECT_FLOAT_EQ(run_with_mix(0.5), (run_with_mix(0) + rollout) / 2);
 }

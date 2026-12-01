@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ struct Prediction {
     float value;
     std::vector<float> logits;  // one per legal action
     std::vector<float> thinking{};
+    std::optional<float> winning_hp_fraction{};
 };
 
 // The Actor owns both views, unchanged, until the reply.

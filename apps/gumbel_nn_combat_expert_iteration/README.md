@@ -100,9 +100,31 @@ and the existing row/deck-weighted held-out loss measure different distributions
 ## Value head
 
 `[model].value = "outcome"` predicts the combat's outcome as 20 bins: losses by enemy HP left, then wins
-by player HP fraction. Search still receives the win probability (the win bins' mass), so export and native
-inference are unchanged. `value_loss` is then the outcome cross-entropy; `win_loss` is the win BCE in either
-mode and is the comparable number across runs.
+by player HP fraction. By default, search uses only the win bins' mass. `value_loss` is the outcome
+cross-entropy; `win_loss` is the win BCE in either mode and is comparable across runs.
+
+### HP reward (Gumbel, opt-in)
+
+With `[model].value = "outcome"`, add these keys under `[search]` and under any
+`[evaluation.sets.search]` that should use the same objective:
+
+```toml
+win_bonus = 4
+hp_weight = 1
+boss_hp_divisor = 4
+```
+
+Defeats score zero; victories score `win_bonus + hp_weight * (end_hp / 100) / divisor`.
+Ending HP is measured before healing and is not capped at 100. The divisor applies to
+Act 1 and 2 bosses, which reliably lead to an act-transition heal. Act 3 bosses and the Heart
+use divisor 1: an isolated Act 3 fight doesn't establish whether a heal follows it.
+
+At unfinished leaves, search estimates the same reward using the outcome bins' win probability and
+HP midpoints, scaled by the state's current max HP. This can misestimate future max-HP changes;
+simulated terminal outcomes and rollouts use actual ending HP. Re-export older outcome models to
+include the additional inference output; checkpoints and replay need no conversion. Omit the keys to
+keep legacy win-only search; `hp_weight = 0` also keeps win-only preferences. HP weighting is not
+supported with `sieve_gain`, which has win-probability stopping rules.
 
 `[model].auxiliary = true` adds training-only heads, weighted 0.25: HP lost and enemy HP lost by the start
 of our next turn (`round_loss`, on policy batches) and turns remaining (`turns_loss`, on value batches).

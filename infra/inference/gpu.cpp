@@ -50,6 +50,7 @@ struct Engine {
     Ort::Session session{nullptr};
     Ort::IoBinding binding{nullptr};
     int batch = 0, tokens = 0, width = 0;
+    bool has_winning_hp = false;
 
     Engine(Ort::Env& env, const std::filesystem::path& path, cudaStream_t stream) {
         const auto cache = (path.parent_path() / "tensorrt").string(), timing = timing_cache();
@@ -75,10 +76,13 @@ struct Engine {
             shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0 || shape[0] > std::numeric_limits<int>::max())
             throw std::invalid_argument{"gpu backend: " + path.string() + " is not a fixed-shape fp16 [batch, tokens, width] model"};
         batch = int(shape[0]); tokens = int(shape[1]); width = int(shape[2]);
+        for (std::size_t i = 0; i < session.GetOutputCount(); ++i)
+            if (std::string{session.GetOutputNameAllocated(i, Ort::AllocatorWithDefaultOptions{}).get()} == "winning_hp_fraction")
+                has_winning_hp = true;
         binding = Ort::IoBinding{session};
     }
 
-    void bind(std::uint16_t* in, float* value, float* logits) {
+    void bind(std::uint16_t* in, float* value, float* logits, float* winning_hp) {
         const Ort::MemoryInfo gpu{"Cuda", OrtDeviceAllocator, 0, OrtMemTypeDefault};
         const std::array<std::int64_t, 3> in_shape{batch, tokens, width};
         const std::array<std::int64_t, 2> logits_shape{batch, tokens};
@@ -86,6 +90,8 @@ struct Engine {
         binding.BindInput("tokens", Ort::Value::CreateTensor(gpu, in, std::size_t(batch) * tokens * width * sizeof(std::uint16_t),
                                                            in_shape.data(), 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16));
         binding.BindOutput("value", Ort::Value::CreateTensor<float>(gpu, value, batch, value_shape.data(), 1));
+        if (has_winning_hp)
+            binding.BindOutput("winning_hp_fraction", Ort::Value::CreateTensor<float>(gpu, winning_hp, batch, value_shape.data(), 1));
         binding.BindOutput("logits", Ort::Value::CreateTensor<float>(gpu, logits, std::size_t(batch) * tokens, logits_shape.data(), 2));
     }
 };
@@ -96,6 +102,8 @@ struct Lane {
     std::vector<std::unique_ptr<Engine>> engines;  // ascending batch size
     std::uint16_t *host_in = nullptr, *in = nullptr;  // fp16 bits
     float *host_value = nullptr, *host_logits = nullptr, *value = nullptr, *logits = nullptr;
+
+    float *host_winning_hp = nullptr, *winning_hp = nullptr;
 
     Lane(Ort::Env& env, const std::vector<std::filesystem::path>& fixed) {
         check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
@@ -117,12 +125,16 @@ struct Lane {
         check(cudaMalloc(&in, cells * width * sizeof(std::uint16_t)));
         check(cudaMalloc(&value, batch * sizeof(float)));
         check(cudaMalloc(&logits, cells * sizeof(float)));
+        if (std::ranges::any_of(engines, [](const auto& engine) { return engine->has_winning_hp; })) {
+            check(cudaMallocHost(&host_winning_hp, batch * sizeof(float)));
+            check(cudaMalloc(&winning_hp, batch * sizeof(float)));
+        }
         // Rows past a batch's end are still computed: start every row with a context token so none is all-masked.
         std::memset(host_in, 0, cells * width * sizeof(std::uint16_t));
         for (int i = 0; i < batch; ++i) host_in[std::size_t(i) * tokens * width] = std::bit_cast<std::uint16_t>(__float2half(1.f));
         check(cudaMemcpy(in, host_in, cells * width * sizeof(std::uint16_t), cudaMemcpyHostToDevice));
         for (auto& engine : engines) {
-            engine->bind(in, value, logits);
+            engine->bind(in, value, logits, winning_hp);
             // Capture graphs before starting threads: concurrent first calls cause CUDA capture errors.
             for (int i = 0; i < 3; ++i) engine->session.Run(Ort::RunOptions{}, engine->binding);
             check(cudaStreamSynchronize(stream));
@@ -134,6 +146,7 @@ struct Lane {
         engines.clear();  // sessions and captured graphs before the buffers they borrow
         cudaFreeHost(host_in); cudaFreeHost(host_value); cudaFreeHost(host_logits);
         cudaFree(in); cudaFree(value); cudaFree(logits);
+        cudaFreeHost(host_winning_hp); cudaFree(winning_hp);
         if (stream) cudaStreamDestroy(stream);
     }
 };
@@ -208,12 +221,15 @@ private:
         engine.session.Run(Ort::RunOptions{}, engine.binding);
         check(cudaStreamSynchronize(lane.stream));
         check(cudaMemcpyAsync(lane.host_value, lane.value, n * sizeof(float), cudaMemcpyDeviceToHost, lane.stream));
+        if (engine.has_winning_hp)
+            check(cudaMemcpyAsync(lane.host_winning_hp, lane.winning_hp, n * sizeof(float), cudaMemcpyDeviceToHost, lane.stream));
         check(cudaMemcpyAsync(lane.host_logits, lane.logits, std::size_t(n) * tokens_ * sizeof(float), cudaMemcpyDeviceToHost, lane.stream));
         check(cudaStreamSynchronize(lane.stream));
         for (int k = 0; k < n; ++k) {
             const auto& tokens = *inputs[k].tokens;
             const float* logits = lane.host_logits + std::size_t(k) * tokens_;
             out[k] = {lane.host_value[k], {logits + tokens.count - tokens.actions, logits + tokens.count}};
+            if (engine.has_winning_hp) out[k].winning_hp_fraction = lane.host_winning_hp[k];
         }
     }
 

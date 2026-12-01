@@ -16,7 +16,7 @@ import torch
 from torch import nn
 import tomli_w
 
-from agents.combat.nn.model import CombatModel, ModelSpec
+from agents.combat.nn.model import CombatModel, LOSS_BINS, ModelSpec, WIN_BINS
 
 # The model directory's description of itself: everything nn_play needs to know about the network.
 MANIFEST = 'network.toml'  # read by agents/combat/nn/network.cpp
@@ -53,16 +53,25 @@ def validate(deployments, cpu):
         raise ValueError('cpu: positive lanes and batch required')
 
 
-class HalfInput(nn.Module):
-    """fp16 transport, fp32 outputs; CUDA autocast when mixed_precision fixes compute precision."""
+class DeploymentReadout(nn.Module):
+    """Expose expected HP fraction weighted by victory probability for outcome models."""
     def __init__(self, net, mixed_precision):
         super().__init__()
         self.net, self.mixed_precision = net, mixed_precision
 
     def forward(self, tokens):
         with torch.autocast('cuda', torch.float16, enabled=self.mixed_precision):
-            value, logits = self.net(tokens.float())
-        return value.float(), logits.float()
+            if self.net.spec.value == 'win':
+                value, logits = self.net(tokens.float())
+                return value.float(), logits.float()
+            context, logits = self.net.prediction_heads(tokens.float())
+        wins = context[:, :LOSS_BINS + WIN_BINS].float().softmax(-1)[:, LOSS_BINS:]
+        midpoints = (torch.arange(WIN_BINS, dtype=torch.float32, device=wins.device) + 0.5) / WIN_BINS
+        return wins.sum(-1).clamp(0, 1), logits.float(), (wins * midpoints).sum(-1)
+
+    def output_names(self):
+        names = ['value', 'logits']
+        return names + ['winning_hp_fraction'] if self.net.spec.value == 'outcome' else names
 
 
 class ModelExporter:
@@ -78,9 +87,10 @@ class ModelExporter:
             raise ValueError('export architecture differs from model')
         snapshot = deepcopy(net).cpu().eval()
         try:
+            cpu_readout = DeploymentReadout(snapshot, False).eval()
             self.cache.write(snapshot, directory / CPU_MODEL, CPU_MODEL, lambda: torch.onnx.export(
-                snapshot, (snapshot.example_tokens(),), str(directory / CPU_MODEL), dynamo=True,
-                input_names=['tokens'], output_names=['value', 'logits'],
+                cpu_readout, (snapshot.example_tokens(),), str(directory / CPU_MODEL), dynamo=True,
+                input_names=['tokens'], output_names=cpu_readout.output_names(),
                 dynamic_shapes={'tokens': {0: torch.export.Dim('batch'), 1: torch.export.Dim('tokens')}}))
             snapshot.to('cuda' if self.mixed_precision else 'cpu')
             for deployment in self.deployments:
@@ -99,8 +109,9 @@ class ModelExporter:
     def _trace(self, net, path, tokens, batch):
         device = next(net.parameters()).device
         example = net.example_tokens(batch, tokens).to(device=device, dtype=torch.float16)
-        torch.onnx.export(HalfInput(net, self.mixed_precision).eval(), (example,), str(path), dynamo=True,
-                          input_names=['tokens'], output_names=['value', 'logits'])
+        readout = DeploymentReadout(net, self.mixed_precision).eval()
+        torch.onnx.export(readout, (example,), str(path), dynamo=True,
+                          input_names=['tokens'], output_names=readout.output_names())
 
 
 def template(path, weights):

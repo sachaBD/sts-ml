@@ -63,6 +63,9 @@ PlayConfig parse(const toml::table& root) {
         gumbel.gumbel_scale = search.get<double>("gumbel_scale");
         gumbel.rollout_mix = search.get<double>("rollout_mix");
         if (search.has("sieve_gain")) gumbel.sieve_gain = search.get<double>("sieve_gain");
+        if (search.has("win_bonus")) gumbel.reward.win_bonus = search.get<double>("win_bonus");
+        if (search.has("hp_weight")) gumbel.reward.hp_weight = search.get<double>("hp_weight");
+        if (search.has("boss_hp_divisor")) gumbel.reward.boss_hp_divisor = search.get<double>("boss_hp_divisor");
         c.budget = {.full = gumbel.sims, .cheap = gumbel.sims, .full_share = 1};
         if (search.has("cheap_sims") || search.has("full_share"))
             c.budget = {.full = gumbel.sims, .cheap = search.get<int>("cheap_sims"),

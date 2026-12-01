@@ -8,7 +8,7 @@ import numpy as np
 import onnxruntime
 import torch
 
-from agents.combat.nn.model import ModelSpec, build_model
+from agents.combat.nn.model import LOSS_BINS, WIN_BINS, ModelSpec, build_model
 from agents.combat.nn.pytorch_to_onnx import MANIFEST, Cpu, Deployment, ModelExporter
 
 
@@ -38,7 +38,11 @@ class ExportedDirectory(unittest.TestCase):
                 session = onnxruntime.InferenceSession(str(directory / file), providers=['CPUExecutionProvider'])
                 with torch.no_grad():
                     expected = net(tokens.float())
-                for actual, value in zip(session.run(None, {'tokens': tokens.numpy()}), expected):
+                    context, _ = net.heads(tokens.float())
+                    probabilities = context[:, :LOSS_BINS + WIN_BINS].softmax(-1)
+                    hp = sum(probabilities[:, LOSS_BINS + i] * ((i + 0.5) / WIN_BINS) for i in range(WIN_BINS))
+                predictions = session.run(['value', 'logits', 'winning_hp_fraction'], {'tokens': tokens.numpy()})
+                for actual, value in zip(predictions, (*expected, hp), strict=True):
                     np.testing.assert_allclose(actual, value.numpy(), rtol=1e-4, atol=1e-4)
 
 

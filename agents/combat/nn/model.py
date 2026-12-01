@@ -75,8 +75,12 @@ class CombatModel(nn.Module, ABC):
         raise NotImplementedError
 
     def forward(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
-        context, logits = self.heads(tokens)
+        context, logits = self.prediction_heads(tokens)
         return win_probability(context, self.spec), logits
+
+    def prediction_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
+        """Inference readout with token-shape-dependent dimensions only, for export."""
+        return self.heads(tokens)
 
     @abstractmethod
     def heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:

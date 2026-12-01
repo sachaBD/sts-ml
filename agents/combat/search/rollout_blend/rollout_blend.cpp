@@ -27,7 +27,13 @@ public:
             for (int i = 0; i < max_rollout_actions && state.outcome == sts::Outcome::UNDECIDED; ++i)
                 rollout_.rolloutAction(scratch, state).execute(state);
             const bool won = state.outcome == sts::Outcome::PLAYER_VICTORY;
-            blended[q].value = WinProbability((1 - mix_) * blended[q].value + mix_ * won);
+            auto& e = blended[q];
+            e.value = float((1 - mix_) * e.value + mix_ * won);
+            if (e.winning_hp_fraction) {
+                // Gumbel converts back to absolute HP using the query's max HP, not the rollout's.
+                const double rollout_hp = won ? double(state.player.curHp) / queries[q].state.player.maxHp : 0;
+                e.winning_hp_fraction = float((1 - mix_) * *e.winning_hp_fraction + mix_ * rollout_hp);
+            }
         }
         inner_->evaluated(blended);
     }
