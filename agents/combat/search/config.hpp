@@ -17,6 +17,8 @@ struct SearchConfig {
     bool record_worlds = Gumbel::Settings{}.record_worlds;  // per-link world visits for inspection only
     double sieve_gain = Gumbel::Settings{}.sieve_gain;
 
+    CombatReward reward{};
+
     void validate() const;  // throws on settings out of range
     GumbelSearch create(const sts::BattleContext&, int simulations, std::mt19937_64&) const;  // validates first
     // Gumbel search; validates first.

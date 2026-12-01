@@ -110,6 +110,19 @@ and the existing row/deck-weighted held-out loss measure different distributions
 by player HP fraction. `value_loss` is then the outcome cross-entropy; `win_loss` is comparable across both
 value modes.
 
+To opt into HP-aware Gumbel search with an outcome model, add to `[search]` (and separately to any
+`[evaluation.sets.search]` where desired):
+
+```toml
+win_bonus = 4
+hp_weight = 1
+boss_hp_divisor = 4
+```
+
+The HP bonus is capped at `1.0` before the boss discount. Re-export older outcome models before enabling this. The divisor applies to Act 1 and 2 bosses only;
+an isolated Act 3 boss fight doesn't establish whether a heal follows it. HP weighting is incompatible
+with `sieve_gain`'s win-probability stopping rules.
+
 `[model].auxiliary = true` adds training-only heads, weighted 0.25: HP lost and enemy HP lost by the start
 of our next turn (`round_loss`, on policy batches) and turns remaining (`turns_loss`, on value batches).
 

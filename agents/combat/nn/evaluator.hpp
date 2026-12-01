@@ -13,12 +13,8 @@ public:
     static search::Evaluation answer(const infra::Prediction& prediction) {
         search::Evaluation result{prediction.value, prediction.logits};
         constexpr int losses = layout::outcome::loss_bins, wins = layout::outcome::win_bins;
-        if (prediction.outcome.size() == losses + wins) {
-            double hp = 0;
-            for (int i = 0; i < wins; ++i)
-                hp += prediction.outcome[losses + i] * ((i + 0.5) / wins);
-            result.winning_hp_fraction = float(hp);
-        }
+        if (prediction.outcome.size() == losses + wins)
+            result.winning_hp_bins = std::span{prediction.outcome}.subspan(losses);
         return result;
     }
 

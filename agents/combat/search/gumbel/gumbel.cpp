@@ -136,7 +136,7 @@ std::vector<double> sigma(const Node& n, const Gumbel::Settings& s) {
     std::vector<double> completed(n.keys.size());
     for (std::size_t i = 0; i < completed.size(); ++i) completed[i] = visits(n, i) ? q(n, i) : mixed;
     const double low = *std::min_element(completed.begin(), completed.end());
-    for (auto& v : completed) v = (s.maxvisit_init + most) * s.value_scale * (v - low);
+    for (auto& v : completed) v = (s.maxvisit_init + most) * s.value_scale * ((v - low) / s.reward.win_bonus);
     return completed;
 }
 
@@ -222,7 +222,7 @@ struct Gumbel::Impl {
           actions{combat::legal_actions(observed)},
           root{*(nodes[combat::observation_key(observed)] = std::make_unique<Node>())},
           stage_visits(actions.size(), 0),
-          leaves{{&root, observed, actions}}, queries{{leaves[0].state, leaves[0].actions}} {}
+          leaves{{&root, observed, actions}}, queries{{leaves[0].state, leaves[0].actions}} { s.reward.validate(s.sieve_gain); }
 
     void flush() {
         for (const auto& path : backups) {
@@ -250,10 +250,10 @@ struct Gumbel::Impl {
     void maybe_escalate() {
         if (s.sieve_gain <= 0 || stage_budget >= s.simulations || schedule.empty()) return;
         const auto chosen = ranked(max_stage_visits(), 1).front();
-        if (visits(root, chosen) > 0 && q(root, chosen) >= 1.0 - 1e-9) return;
+        if (visits(root, chosen) > 0 && q(root, chosen) / s.reward.win_bonus >= 1.0 - 1e-9) return;
         const int next_budget = int(std::min<std::int64_t>(s.simulations, std::int64_t(stage_budget) * 4));
         const int delta = next_budget - simulation;
-        if (delta <= 0 || root_vos() < s.sieve_gain * double(delta) / 1000.0) return;
+        if (delta <= 0 || root_vos() / s.reward.win_bonus < s.sieve_gain * double(delta) / 1000.0) return;
         stage_budget = next_budget;
         std::ranges::fill(stage_visits, 0);
         const auto more = halving_schedule(std::min<int>(s.considered_actions, int(actions.size())), delta);
@@ -266,7 +266,8 @@ struct Gumbel::Impl {
         if (leaves.front().node == &root) {
             std::extreme_value_distribution<double> g;
             for (std::size_t i = 0; i < actions.size(); ++i) gumbel.push_back(s.gumbel_scale * g(rng));
-            const bool skip = s.sieve_gain > 0 && (actions.size() <= 1 || std::min(root.value, 1.0 - root.value) < 5e-4);
+            const double root_win = root.value / s.reward.win_bonus;
+            const bool skip = s.sieve_gain > 0 && (actions.size() <= 1 || std::min(root_win, 1.0 - root_win) < 5e-4);
             stage_budget = s.sieve_gain > 0 && !skip ? std::min(s.simulations, 16) : s.simulations;
             if (!skip) schedule = halving_schedule(std::min<int>(s.considered_actions, int(actions.size())), stage_budget);
         }
@@ -352,7 +353,7 @@ struct Gumbel::Impl {
                 return;
             }
             if (state.outcome != sts::Outcome::UNDECIDED) {
-                next->value = state.outcome == sts::Outcome::PLAYER_VICTORY;
+                next->value = s.reward.terminal(state);
                 revalue(*next);
                 backups.push_back(std::move(path));
                 return;
@@ -397,9 +398,9 @@ struct Gumbel::Impl {
         }
     }
 
-    static void expand(const Leaf& leaf, const Evaluation& e) {
+    void expand(const Leaf& leaf, const Evaluation& e) {
         auto& n = *leaf.node;
-        n.value = e.value;
+        n.value = s.reward.estimate(leaf.state, e);
         revalue(n);
         n.logits.assign(e.logits.begin(), e.logits.end());
         n.prior = softmax(n.logits);

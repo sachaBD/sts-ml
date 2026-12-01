@@ -27,7 +27,9 @@ public:
             for (int i = 0; i < max_rollout_actions && state.outcome == sts::Outcome::UNDECIDED; ++i)
                 rollout_.rolloutAction(scratch, state).execute(state);
             const bool won = state.outcome == sts::Outcome::PLAYER_VICTORY;
-            blended[q].value = WinProbability((1 - mix_) * blended[q].value + mix_ * won);
+            auto& e = blended[q];
+            e.value = float((1 - mix_) * e.value + mix_ * won);
+            e.rollout_hp = {mix_, won ? state.player.curHp : 0};
         }
         inner_->evaluated(blended);
     }
