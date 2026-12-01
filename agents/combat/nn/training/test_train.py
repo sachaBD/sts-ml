@@ -67,7 +67,7 @@ class TrainingTests(unittest.TestCase):
                     (v + p + AUXILIARY_WEIGHT * (turns + round_)).backward()
                     torch.nn.utils.clip_grad_norm_(expected.parameters(), 1.)
                     reference_optimizer.step()
-                    def batches(size, *, combat_balanced=False):
+                    def batches(size, *, combat_balanced=False, widths=()):
                         return iter(chunks(value_batch, value_sizes) if combat_balanced else chunks(policy_batch, policy_sizes))
                     with patch.object(replay, 'batches', side_effect=batches):
                         logged = train(actual, optimizer, replay, None, None, 1, 5, 'cpu',

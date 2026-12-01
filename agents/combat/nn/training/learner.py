@@ -28,13 +28,13 @@ class Learner:
         self.losses(self.net, tokens, policy, torch.ones(len(tokens), len(TARGETS)), self.device).sum().backward()
         self.optimizer.zero_grad(set_to_none=True)
 
-    def fit(self, replay, steps, batch, log=print, *, value_batch=0, on_counters=None, lr=None):
+    def fit(self, replay, steps, batch, log=print, *, value_batch=0, on_counters=None, lr=None, token_buckets=()):
         """lr, when given, replaces the optimizer's, including one restored from a checkpoint."""
         if lr is not None:
             for group in self.optimizer.param_groups:
                 group['lr'] = lr
         return train(self.net, self.optimizer, replay, None, None, steps, batch, self.device,
-                     log=log, value_batch=value_batch, on_counters=on_counters, loss_fn=self.losses)
+                     log=log, value_batch=value_batch, on_counters=on_counters, loss_fn=self.losses, token_buckets=token_buckets)
 
     def score(self, replay, rows, batch):
         return score(self.net, replay, rows, batch, self.device)
