@@ -1,14 +1,14 @@
 # VOI benchmarks
 
 Build `voi_batch_bridge` and use a full TensorRT export. Run each price separately
-on the same JSONL fight starts (`fight_id` and `start` fields). Omit `--price`
+on the same fights file ([`environments/combat/starts.py`](../../../environments/combat/starts.py)). Omit `--price`
 for a greedy reference and omit `--observation-model` for the default estimator.
 
 ```sh
 PY=.venv/bin/python
 OPENBLAS_NUM_THREADS=1 $PY -m apps.voi_combat.benchmark.batched \
     --bridge build/main/apps/voi_combat/voi_batch_bridge --model "$MODEL_DIR" \
-    --starts "$STARTS_JSONL" --out runs/voi-batched/price-006.jsonl \
+    --starts "$STARTS" --out runs/voi-batched/price-006.jsonl \
     --price .006 --observation-model "$FITTED_MODEL"
 $PY -m apps.voi_combat.benchmark.report runs/voi-batched/price-006.jsonl \
     --reference runs/voi-batched/greedy.jsonl

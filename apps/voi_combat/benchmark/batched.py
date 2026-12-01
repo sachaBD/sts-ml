@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 from time import perf_counter
 
+from environments.combat.starts import read_fights
+
 from .serial import bridge_environment, fight_commands, observation_model
 from ..client import exchange
 
@@ -119,8 +121,7 @@ def main():
         parser.error('invalid cap, shortlist or worker counts')
     if args.price is not None and (not isfinite(args.price) or args.price < 0):
         parser.error('price must be finite and nonnegative')
-    with args.starts.open() as source:
-        starts = [json.loads(line) for line in source]
+    starts = read_fights(args.starts)
     if not starts or len({r['fight_id'] for r in starts}) != len(starts):
         parser.error('expected distinct, nonempty fight starts')
     args.out.parent.mkdir(parents=True, exist_ok=True)

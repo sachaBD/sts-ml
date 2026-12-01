@@ -2,7 +2,8 @@
 
   python -m apps.gumbel_nn_combat_expert_iteration.prepare CONFIG.toml --out OUT
 
-Everything the run reads is copied into OUT once: config.toml and inputs/{nn_play, starts.json, evaluation/NAME.jsonl, ...}.
+Everything the run reads is copied into OUT once: config.toml and inputs/{nn_play, starts.parquet, evaluation/NAME.parquet,
+...}; starts and evaluation sets are fights files (environments/combat/starts.py).
 """
 import argparse
 import os
@@ -14,10 +15,11 @@ import sys
 
 from agents.combat.player.play import check
 from apps.gumbel_nn_combat_expert_iteration.config import load, nn_play_settings
-from apps.gumbel_nn_combat_expert_iteration.files import read_jsonl, write_json
+from apps.gumbel_nn_combat_expert_iteration.files import write_json
+from environments.combat.starts import read_fights
 
 # Where the recipe and dashboards find each optional evaluation input.
-EVALUATION_INPUTS = {'final_fights': 'FINAL_TEST_DO_NOT_USE_FOR_SELECTION.jsonl',
+EVALUATION_INPUTS = {'final_fights': 'FINAL_TEST_DO_NOT_USE_FOR_SELECTION.parquet',
                      'baselines': 'baselines.json', 'cohorts': 'cohorts.json'}
 
 
@@ -38,7 +40,7 @@ def inputs(config):
 
 def run(config_path, out):
     config = load(config_path.read_text())
-    decks = read_jsonl(config.starts.fights)
+    decks = read_fights(config.starts.fights)
     names = [f['fight_id'] for f in decks]
     if not decks or len(set(names)) != len(names) or not all(re.fullmatch(r'[a-z0-9_-]+', n) for n in names):
         sys.exit('[starts].fights: at least one, with unique fight_ids (deck names) in [a-z0-9_-]')
@@ -53,10 +55,10 @@ def run(config_path, out):
     frozen.mkdir(parents=True)  # refuse to overwrite an existing run's inputs
     snapshot(Path(config.run.worker), frozen, 'nn_play')
     (out / 'config.toml').write_bytes(config_path.read_bytes())
-    write_json(frozen / 'starts.json', decks)
+    snapshot(Path(config.starts.fights), frozen, 'starts.parquet')
     (frozen / 'evaluation').mkdir()
     for evaluation in config.evaluation.sets:
-        snapshot(Path(evaluation.fights), frozen / 'evaluation', f'{evaluation.name}.jsonl')
+        snapshot(Path(evaluation.fights), frozen / 'evaluation', f'{evaluation.name}.parquet')
     for key, name in EVALUATION_INPUTS.items():
         if path := getattr(config.evaluation, key):
             snapshot(Path(path), frozen, name)

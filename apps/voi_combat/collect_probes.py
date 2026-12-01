@@ -1,9 +1,10 @@
 """Collect paired root observations on the greedy path, independent of the VOI buy rule."""
 import argparse
-from itertools import islice
 import json
 from pathlib import Path
 import subprocess
+
+from environments.combat.starts import read_fights
 
 from .client import exchange
 
@@ -42,12 +43,11 @@ def main():
     if min(args.worlds, args.stride, args.decisions, args.actions) < 1 or args.limit is not None and args.limit < 1:
         parser.error('counts must be positive')
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.starts.open() as starts, args.out.open('x') as out:
+    with args.out.open('x') as out:
         with subprocess.Popen([args.bridge, args.model], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as proc:
             try:
-                for line in islice(starts, args.limit):
-                    row = json.loads(line)
+                for row in read_fights(args.starts, args.limit):
                     for snapshot in paired_probes(proc, row['start'], worlds=args.worlds, stride=args.stride,
                                                   decisions=args.decisions, actions=args.actions):
                         print(json.dumps(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],

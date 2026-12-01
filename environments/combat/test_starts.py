@@ -1,10 +1,12 @@
-"""Invariants of starts drawn from a pool, for any pool, name and variation."""
+"""Invariants of fights files, and of starts drawn from a pool, for any pool, name and variation."""
 from collections import Counter
+from pathlib import Path
+import tempfile
 import unittest
 
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS
 
-from .starts import EMPTY_POTION_SLOT, POTION_BELT, Starts
+from .starts import EMPTY_POTION_SLOT, POTION_BELT, Starts, read_fights, write_fights
 
 PURITY = dict(id=CARDS.index('PURITY'), upgraded=False, misc=0)
 POOL = [dict(fight_id=name, start=dict(hp=hp, max_hp=80, seed=0, ascension=20, relics=relics, potion_capacity=2,
@@ -78,6 +80,29 @@ class DrawInvariants(unittest.TestCase):
                          dict(excluded_cards=('ELIXIR_POTION',))):
             with self.assertRaises(ValueError):
                 Starts(**excluded)
+
+
+class FightsFile(unittest.TestCase):
+    FIGHT = dict(fight_id='deck:0', start=dict(
+        seed=2 ** 64 - 1, ascension=20, act=4, floor=56, encounter=ENCOUNTERS.index('THE_HEART'), cur_room=6,
+        last_room=3, burning_elite_buff=-1, hp=1, max_hp=999, gold=0, misc_rng=dict(counter=7, seed0=2 ** 63, seed1=0),
+        potion_rng=dict(counter=0, seed0=1, seed1=2 ** 64 - 1), potion_capacity=4, potions=[EMPTY_POTION_SLOT] * 4,
+        relics=[dict(id=POTION_BELT, data=3)], deck=[PURITY, dict(PURITY, upgraded=True)], bottled=[1, -1, -1]))
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / 'fights.parquet'
+
+    def test_fights_read_back_as_written(self):
+        write_fights(self.path, [self.FIGHT])
+        self.assertEqual(read_fights(self.path), [self.FIGHT])
+
+    def test_a_fight_must_have_exactly_the_start_fields(self):
+        missing = dict(self.FIGHT, start={k: v for k, v in self.FIGHT['start'].items() if k != 'gold'})
+        for fight in (missing, dict(self.FIGHT, cohort='extra')):
+            with self.assertRaises(ValueError):
+                write_fights(self.path, [fight])
 
 
 if __name__ == '__main__':

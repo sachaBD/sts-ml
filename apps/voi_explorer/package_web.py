@@ -2,7 +2,6 @@
 import argparse
 import gzip
 from hashlib import file_digest, sha256
-from itertools import islice
 import json
 from pathlib import Path
 from shutil import copy2, copytree
@@ -11,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from sts_lightspeed.enums import CARDS
 
 from agents.combat.nn.web_model import web_manifest
+from environments.combat.starts import read_fights
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPLORER = Path(__file__).resolve().parent
@@ -43,8 +43,7 @@ def main():
     parser.add_argument('--model', type=Path, action='append', required=True)
     parser.add_argument('--limit', type=int, default=12)
     args = parser.parse_args()
-    with args.starts.open() as rows:
-        starts = [json.loads(line) for line in islice(rows, args.limit)]
+    starts = read_fights(args.starts, args.limit)
     if not starts:
         parser.error('provide at least one fight start')
     args.out.mkdir(parents=True, exist_ok=False)

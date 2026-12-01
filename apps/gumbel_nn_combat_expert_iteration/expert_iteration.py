@@ -19,7 +19,7 @@ from agents.combat.nn.pytorch_to_onnx import ModelExporter
 from agents.combat.player.play import play, publish_partition
 from infra.workers.batching import Batch, group_by
 from agents.combat.nn.training.replay import Replay, ReplayStore
-from .files import read_jsonl
+from environments.combat.starts import read_fights
 from agents.combat.nn.training.telemetry import write as write_training
 
 from .config import evaluation_search, experiment_changes, load, self_play_search
@@ -55,8 +55,8 @@ class ExpertIteration:
     def __init__(self, out, config, control):
         self.config, self.control = config, control
         self.inputs = out / 'inputs'
-        self.pool = json.loads((self.inputs / 'starts.json').read_text())
-        self.tests = {s.name: read_jsonl(self.inputs / 'evaluation' / f'{s.name}.jsonl')
+        self.pool = read_fights(self.inputs / 'starts.parquet')
+        self.tests = {s.name: read_fights(self.inputs / 'evaluation' / f'{s.name}.parquet')
                       for s in config.evaluation.sets}
         m, t = config.model, config.training
         self.replay_store = ReplayStore()

@@ -4,7 +4,6 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 import json
-from itertools import islice
 from math import isfinite
 from pathlib import Path
 import subprocess
@@ -18,6 +17,7 @@ from agents.combat.search.voi.priors import DEFAULT_SHORTLIST
 from agents.combat.search.voi.tree_observations import record_probe, start_tree
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
 from agents.combat.search.voi.table import Belief, DecisionTable, adaptive_belief
+from environments.combat.starts import read_fights
 
 from ..client import exchange
 
@@ -185,8 +185,7 @@ def main():
         parser.error('invalid budget, jobs or limit')
     if any(not isfinite(p) or p < 0 for p in args.prices) or len(set(args.prices)) != len(args.prices):
         parser.error('prices must be finite, nonnegative and distinct')
-    with args.starts.open() as f:
-        rows = [json.loads(x) for x in islice(f, args.limit)]
+    rows = read_fights(args.starts, args.limit)
     if not rows or len({r['fight_id'] for r in rows}) != len(rows):
         parser.error('expected distinct, nonempty fight starts')
     args.out.parent.mkdir(parents=True, exist_ok=True)
