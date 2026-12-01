@@ -16,12 +16,14 @@ struct Settings {
     int shortlist;  // actions kept at each node, by logit
     ObservationModel model;
     int max_worlds = 8, max_depth = 8;
+    RootChoice root_choice = RootChoice::argmax;
 
     void validate() const;  // throws on settings out of range
 };
 
-// The factory's simulations cap the probes per decision; 0 plays the network's leading action.
+// The factory's simulations cap the probes per decision.
 // The policy target moves each shortlisted logit by its value's revision over its prior, in logits:
 // (posterior - prior) / prior_scale, so a decision without probes targets the network's own policy.
+// Sampling uses that policy over all legal actions; argmax uses the highest estimated shortlisted value.
 SearchFactory factory(const Settings&);
 }  // namespace stsrl::search::voi

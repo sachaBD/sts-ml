@@ -46,16 +46,20 @@ private:
     std::set<std::string> read_;
 };
 
+search::RootChoice root_choice(Table& settings, search::RootChoice fallback) {
+    if (!settings.has("root_choice")) return fallback;
+    const auto choice = settings.get<std::string>("root_choice");
+    if (choice == "sample") return search::RootChoice::sample;
+    if (choice == "argmax") return search::RootChoice::argmax;
+    throw std::invalid_argument{"[search].root_choice must be sample or argmax"};
+}
+
 PlayConfig parse(const toml::table& root) {
     PlayConfig c;
     Table search{root, "search"};
     const auto algorithm = search.has("algorithm") ? search.get<std::string>("algorithm") : "gumbel";
     if (algorithm == "sift-sieve") {
-        const auto choice = search.has("root_choice") ? search.get<std::string>("root_choice") : "sample";
-        if (choice != "sample" && choice != "argmax")
-            throw std::invalid_argument{"[search].root_choice must be sample or argmax"};
-        c.full_search = c.cheap_search = search::sift_sieve(
-            choice == "sample" ? search::RootChoice::sample : search::RootChoice::argmax);
+        c.full_search = c.cheap_search = search::sift_sieve(root_choice(search, search::RootChoice::sample));
         c.budget = {.full = 0, .cheap = 0, .full_share = 1};
     } else if (algorithm == "gumbel") {
         search::SearchConfig gumbel{};
@@ -80,7 +84,8 @@ PlayConfig parse(const toml::table& root) {
                                             .shared_sd = search.get<double>("shared_sd"),
                                             .nn_sd = search.get<double>("nn_sd"),
                                             .world_sd = search.get<double>("world_sd"),
-                                            .action_sd = search.get<double>("action_sd")}};
+                                            .action_sd = search.get<double>("action_sd")},
+                                  .root_choice = root_choice(search, search::RootChoice::argmax)};
         const int cap = search.get<int>("sims");  // probes per decision
         c.full_search = c.cheap_search = search::voi::factory(voi);
         c.budget = {.full = cap, .cheap = cap, .full_share = 1};

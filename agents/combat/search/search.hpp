@@ -13,6 +13,8 @@ namespace stsrl::search {
 using sts::search::Action;
 using WinProbability = float;
 
+enum class RootChoice { sample, argmax };
+
 // The search owns what a Query views until it is evaluated; logits answer its actions in the same order.
 struct Query {
     const sts::BattleContext& state;
