@@ -92,7 +92,7 @@ def train(net, optimizer, tokens, policy, targets, steps, batch=512, device='cud
         return policy_batches, value_batches
 
     # One producer owns sampling for both objectives; checkpoint RNG covers both streams.
-    ready = prefetch(prepare, steps) if replay is not None else None
+    ready = prefetch(prepare, steps, depth=2) if replay is not None else None
     objective, policy_side, value_side = OBJECTIVE.to(device), POLICY_SIDE.to(device), VALUE_SIDE.to(device)
     if not value_batch:
         policy_side = torch.ones_like(policy_side)  # one shared batch trains and measures everything

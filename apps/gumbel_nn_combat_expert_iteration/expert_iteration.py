@@ -18,7 +18,7 @@ from agents.combat.nn.training.train import LOSSES
 from agents.combat.nn.pytorch_to_onnx import ModelExporter
 from agents.combat.player.play import play, publish_partition
 from infra.workers.batching import Batch, group_by
-from agents.combat.nn.training.replay import Replay
+from agents.combat.nn.training.replay import Replay, ReplayStore
 from .files import read_jsonl
 from agents.combat.nn.training.telemetry import write as write_training
 
@@ -59,6 +59,7 @@ class ExpertIteration:
         self.tests = {s.name: read_jsonl(self.inputs / 'evaluation' / f'{s.name}.jsonl')
                       for s in config.evaluation.sets}
         m, t = config.model, config.training
+        self.replay_store = ReplayStore()
         self.learner = Learner(m.architecture(), t.lr, t.device)
         self.exporter = ModelExporter(m.architecture(), m.deployments, m.cpu(), m.mixed_precision)
 
@@ -139,14 +140,15 @@ class ExpertIteration:
         t = self.config.training
         stage, window = f'iteration {it}', range(max(0, it - t.replay_window + 1), it + 1)
         samples = [s for k in window for s in sorted(self.control.iteration(k).glob('samples-*.bin'))]
+        self.replay_store.retain(samples)
         # The network has never trained on the samples it just played: their loss is a held-out loss.
         self.control.status(stage=stage, phase='score')
         with Replay(sorted(self.control.iteration(it).glob('samples-*.bin')), max_rows=t.max_train_rows,
-                    balanced=t.balanced_replay, encoding=self.learner.net.encoding) as fresh:
+                    balanced=t.balanced_replay, encoding=self.learner.net.encoding, store=self.replay_store) as fresh:
             heldout = self.learner.score(fresh, HELDOUT_ROWS, t.batch)
         self.control.status(stage=stage, phase='load', files=len(samples))
         with Replay(samples, max_rows=t.max_train_rows, balanced=t.balanced_replay,
-                    encoding=self.learner.net.encoding) as replay:
+                    encoding=self.learner.net.encoding, store=self.replay_store) as replay:
             if not set(replay.groups) <= {d['fight_id'] for d in self.pool}:
                 raise ValueError('replay contains a deck outside the training decks')
             directory = self.control.iteration(it)
