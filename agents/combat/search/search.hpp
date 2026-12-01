@@ -12,6 +12,7 @@
 
 namespace stsrl::search {
 using sts::search::Action;
+using WinProbability = float;
 
 // The search owns what a Query views until it is evaluated; logits answer its actions in the same order.
 struct Query {
@@ -20,7 +21,7 @@ struct Query {
 };
 
 struct Evaluation {
-    float value;  // network win probability
+    WinProbability value;
     std::vector<float> logits;
     std::optional<float> winning_hp_fraction{};  // E[HP fraction * won], not conditioned on victory
 };

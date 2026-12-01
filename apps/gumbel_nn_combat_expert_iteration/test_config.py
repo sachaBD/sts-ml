@@ -15,14 +15,6 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(preset=preset.name):
                 load(preset.read_text())
 
-    def test_hp_reward_requires_an_outcome_model_for_play_and_evaluation(self):
-        for sims in (0, 4):
-            with self.subTest(sims=sims):
-                settings = CONFIG.replace(f'sims = {sims}\n', f'sims = {sims}\nhp_weight = 1\n')
-                with self.assertRaisesRegex(SystemExit, 'HP reward requires model.value'):
-                    load(settings)
-                load(settings.replace('value = "win"', 'value = "outcome"'))
-
     def test_sampling_policy_cannot_change_on_resume(self):
         base = load(CONFIG)
         for key, value in [('history_iterations', 3), ('win_rate_prior_strength', 2.0),

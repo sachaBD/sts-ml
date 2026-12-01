@@ -227,9 +227,6 @@ def validate(c):
         validate_deployments(m.deployments, m.cpu())
     except ValueError as error:
         sys.exit(f'config: {error}')
-    for name, search in [('search', s), *((f'evaluation set {ev.name}', ev.search) for ev in e.sets)]:
-        if search.get('hp_weight', 0):
-            need(m.value == 'outcome', f'{name}: HP reward requires model.value = "outcome"')
     need(len({s.name for s in e.sets}) == len(e.sets), 'evaluation: set names must be unique')
     for s in e.sets:
         need(bool(s.name) and s.name not in ('.', '..') and '/' not in s.name and '\0' not in s.name,

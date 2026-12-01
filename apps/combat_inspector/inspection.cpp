@@ -66,11 +66,8 @@ search::SearchConfig search_config(const Json& settings) {
             throw std::invalid_argument{"search.world_draw must be unsigned"};
         world_draw = settings.at("world_draw").get<std::uint64_t>();
     }
-    search::SearchConfig config{sims, particles, settings.at("gumbel_scale"), settings.at("rollout_mix"),
-                                considered, world_draw, true};
-    config.reward.win_bonus = settings.value("win_bonus", config.reward.win_bonus);
-    config.reward.hp_weight = settings.value("hp_weight", config.reward.hp_weight);
-    config.reward.boss_hp_divisor = settings.value("boss_hp_divisor", config.reward.boss_hp_divisor);
+    const search::SearchConfig config{sims, particles, settings.at("gumbel_scale"), settings.at("rollout_mix"),
+                                      considered, world_draw, true};
     config.validate();
     return config;
 }
