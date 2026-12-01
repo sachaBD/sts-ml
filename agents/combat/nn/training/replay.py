@@ -1,5 +1,7 @@
 """Combat replay sampling and minibatch encoding."""
+from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 import json
 import os
 import random
@@ -303,7 +305,7 @@ class Replay:
     def batch(self, size):
         return self.collate(self.sample(size))
 
-    def batches(self, size, attention_cells=2048 * 64 * 64, *, combat_balanced=False):
+    def batches(self, size, attention_cells=2048 * 64 * 64, *, combat_balanced=False, widths=()):
         """Keep B*T*T bounded; rare long states never pad the entire effective batch.
 
         All sampled rows are retained. The trainer accumulates weighted gradients
@@ -311,6 +313,14 @@ class Replay:
         """
         records = sorted(self.sample_combats(size) if combat_balanced else self.sample(size),
                          key=lambda r: len(r[0]))
+        if not widths:
+            yield from self._attention_chunks(records, attention_cells)
+            return
+        # Widths are ceilings, not padding targets. The final group is overflow.
+        for _, bucket in groupby(records, key=lambda row: bisect_left(widths, len(row[0]))):
+            yield from self._attention_chunks(bucket, attention_cells)
+
+    def _attention_chunks(self, records, attention_cells):
         chunk = []
         for record in records:
             length = len(record[0])

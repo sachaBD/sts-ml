@@ -74,7 +74,7 @@ def score(net, replay, rows, batch, device='cuda'):
 
 
 def train(net, optimizer, tokens, policy, targets, steps, batch=512, device='cuda', log=print, *, value_batch=0,
-          on_counters=None, loss_fn=losses):
+          on_counters=None, loss_fn=losses, token_buckets=()):
     """tokens/policy/targets from data.read (any device); trains net (already on `device`) in place.
     Returns the mean LOSSES of the last logged window."""
     replay = tokens if isinstance(tokens, Replay) else None
@@ -87,7 +87,7 @@ def train(net, optimizer, tokens, policy, targets, steps, batch=512, device='cud
         tokens, policy, targets = tokens.to(device), policy.to(device), targets.to(device)
 
     def prepare(_):
-        policy_batches = list(replay.batches(batch))
+        policy_batches = list(replay.batches(batch, widths=token_buckets))
         value_batches = list(replay.batches(value_batch, combat_balanced=True)) if value_batch else []
         return policy_batches, value_batches
 

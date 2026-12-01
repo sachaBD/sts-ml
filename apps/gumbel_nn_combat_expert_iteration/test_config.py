@@ -30,6 +30,14 @@ class ConfigTests(unittest.TestCase):
             config = replace(base, evaluation=replace(base.evaluation, sets=(changed,)))
             self.assertEqual(experiment_changes(base, config), expected)
 
+    def test_token_buckets_are_positive_increasing_and_fixed_on_resume(self):
+        config = CONFIG.replace('[training]', '[training]\ntoken_buckets = [48, 64, 96, 128]')
+        self.assertEqual(load(config).training.token_buckets, (48, 64, 96, 128))
+        self.assertEqual(experiment_changes(load(CONFIG), load(config)), ['[training].token_buckets'])
+        for widths in ('[0, 64]', '[48, 48]', '[64, 48]'):
+            with self.subTest(widths=widths), self.assertRaisesRegex(SystemExit, 'token_buckets'):
+                load(config.replace('[48, 64, 96, 128]', widths))
+
     def test_only_resumable_settings_may_change_on_resume(self):
         base = load(CONFIG)
         self.assertEqual(experiment_changes(base, load(CONFIG.replace('iterations = 2', 'iterations = 9'))), [])

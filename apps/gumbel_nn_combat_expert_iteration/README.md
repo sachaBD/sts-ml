@@ -87,6 +87,13 @@ Counts, weights, probabilities and window settings are saved atomically before c
 in `training/sampling/iterNNN.json`, outside interrupted iteration archives, and reused on
 recovery. No external weight file is needed. State variation, replay and evaluation are unchanged.
 
+## Policy microbatches
+
+Set `[training].token_buckets = [48, 64, 96, 128]` to group policy rows by token-count
+ceilings before splitting by the attention budget. Longer rows go into overflow; no rows
+are dropped. Each microbatch pads only to its longest row. `[]` uses only the attention
+budget, the default. The separate combat-balanced value pass is unchanged.
+
 ## Value sampling
 
 Set `[training].value_batch = 128` to give combats equal value weight rather than
