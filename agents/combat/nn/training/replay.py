@@ -1,4 +1,5 @@
 """Combat replay sampling and minibatch encoding."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import random
@@ -35,14 +36,16 @@ def record_format(path):
     return formats.pop()
 
 
-def index(path):
+def index(path, *, format_=None, raw=None):
     """Native writes each game's rows and result under the same output lock."""
-    format_ = record_format(path)
+    if format_ is None:
+        format_ = record_format(path)
     cache = path.with_suffix('.index.npz')
     if cache.exists():
         with np.load(cache) as stored:
             return {name: stored[name] for name in stored.files}
-    raw = np.memmap(path, dtype=np.uint8, mode='r') if path.stat().st_size else b''
+    if raw is None:
+        raw = np.memmap(path, dtype=np.uint8, mode='r') if path.stat().st_size else b''
     groups, at = {}, 0
     header = STATE_HEADER if format_ == SAMPLE_FORMAT else HEADER
     for game in games(path):
@@ -74,29 +77,77 @@ def index(path):
     return groups
 
 
-class Replay:
-    """Selected state records stay in RAM; legacy token records remain disk-backed."""
+class ReplayShard:
+    """One immutable sample file and its deck index, shared by replay views."""
 
-    def __init__(self, paths, max_rows=0, balanced=True, *, encoding=None):
-        paths, groups = [Path(p) for p in paths], {}
-        self.paths = paths
-        self.formats = [record_format(path) for path in paths]
+    def __init__(self, path):
+        self.format = record_format(path)
+        self.raw = memoryview(path.read_bytes()) if self.format == SAMPLE_FORMAT else None
+        decks = index(path, format_=self.format, raw=self.raw)
+        self.size = path.stat().st_size
+        starts = np.sort(np.concatenate(list(decks.values()))) if decks else np.empty(0, dtype=np.uint64)
+        self.offsets = np.append(starts, np.uint64(self.size))
+        sizes = np.diff(self.offsets)
+        self.groups = {name: np.column_stack((offsets, sizes[np.searchsorted(starts, offsets)]))
+                       for name, offsets in decks.items()}
+        self.combats = None
+
+    def combat_index(self, path):
+        if self.combats is None:
+            spans = []
+            for game in games(path):
+                span = game.get('sample_range')
+                if span is None:
+                    raise ValueError(f'{path}: value sampling requires recorded sample_range metadata')
+                begin, end = span['begin'], span['end']
+                if not 0 <= begin <= end <= self.size:
+                    raise ValueError(f'{path}: invalid combat sample range')
+                spans.append((begin, end, game['decisions']))
+            spans = np.asarray(spans, dtype=np.uint64).reshape(-1, 3)
+            bounds = spans[:, :2]
+            rows = np.searchsorted(self.offsets, bounds)
+            counts = rows[:, 1] - rows[:, 0]
+            if np.any(self.offsets[rows] != bounds) or np.any(counts != spans[:, 2]):
+                raise ValueError(f'{path}: combat range does not match sample records')
+            self.combats = rows[counts > 0]
+        return self.combats
+
+
+class ReplayStore:
+    """Keep only shards in the active window; scoring and training share the same bytes."""
+
+    def __init__(self):
+        self.shards = {}
+
+    def retain(self, paths):
+        keep = set(paths)
+        self.shards = {path: shard for path, shard in self.shards.items() if path in keep}
+
+    def shard(self, path):
+        if path not in self.shards:
+            self.shards[path] = ReplayShard(path)
+        return self.shards[path]
+
+
+class Replay:
+    """A sampling view over packed state shards and disk-backed legacy tokens."""
+
+    def __init__(self, paths, max_rows=0, balanced=True, *, encoding=None, store=None):
+        self.paths = list(map(Path, paths))
+        store = ReplayStore() if store is None else store
+        self.shards = [store.shard(path) for path in self.paths]
+        self.formats = [shard.format for shard in self.shards]
         self.encoding = encoding
-        if SAMPLE_FORMAT in self.formats and encoding is None:
+        packed = SAMPLE_FORMAT in self.formats
+        if packed and encoding is None:
             raise ValueError('state replay requires an encoding')
         self.max_rows = max_rows
         self.combats = None
-        for file, path in enumerate(paths):
-            decks = index(path)
-            if not decks:
-                continue
-            # Records are contiguous, so each one ends where the next begins (or at end of file).
-            starts = np.sort(np.concatenate(list(decks.values())))
-            ends = np.append(starts[1:], np.uint64(os.path.getsize(path)))
-            for name, offsets in decks.items():
-                sizes = ends[np.searchsorted(starts, offsets)] - offsets
+        groups = {}
+        for file, shard in enumerate(self.shards):
+            for name, rows in shard.groups.items():
                 groups.setdefault(name, []).append(
-                    np.column_stack((np.full(len(offsets), file, dtype=np.uint64), offsets, sizes)))
+                    np.column_stack((np.full(len(rows), file, dtype=np.uint64), rows)))
         self.groups = {name: np.concatenate(parts) for name, parts in sorted(groups.items())}
         if not self.groups:
             raise ValueError('no training decisions in replay')
@@ -115,23 +166,19 @@ class Replay:
             if max_rows and len(self.uniform_rows) > max_rows:
                 selected = torch.randperm(len(self.uniform_rows))[:max_rows].numpy()
                 self.uniform_rows, self.uniform_decks = self.uniform_rows[selected], self.uniform_decks[selected]
-            self.groups = {name: self.uniform_rows[self.uniform_decks == i] for i, name in enumerate(self.groups)}
+                self.groups = {name: self.uniform_rows[self.uniform_decks == i] for i, name in enumerate(self.groups)}
         self.selected = {name: len(rows) for name, rows in self.groups.items()}
         self.drawn = {name: 0 for name in self.groups}
-        self.reader = Reader(paths)
-        self._resident = {}
-        try:
-            rows = [row.tolist() for group in self.groups.values() for row in group
-                    if self.formats[int(row[0])] == SAMPLE_FORMAT]
-            self._resident = {(file, offset): raw for (file, offset, _), raw
-                              in zip(rows, self.reader.read(rows))}
-        except BaseException:
-            self.reader.close()
-            raise
+        self.codec_version = encoding_bridge.state_codec_version() if packed else None
+        self.reader = Reader(self.paths) if TOKEN_FORMAT in self.formats else None
+        self.decoders = ThreadPoolExecutor(2, thread_name_prefix='replay-decode') if packed else None
 
     def close(self):
-        self.reader.close()
-        self._resident.clear()
+        if self.decoders is not None:
+            self.decoders.shutdown()
+        if self.reader is not None:
+            self.reader.close()
+        self.shards.clear()
 
     def __enter__(self):
         return self
@@ -166,29 +213,17 @@ class Replay:
     def _index_combats(self):
         if self.max_rows:
             raise ValueError('combat-balanced value sampling requires max_train_rows = 0')
-        rows = np.concatenate(list(self.groups.values()))
-        self.combat_rows = rows[np.lexsort((rows[:, 1], rows[:, 0]))]
-        spans = []
-        for file, path in enumerate(self.paths):
-            lo, hi = np.searchsorted(self.combat_rows[:, 0], [file, file + 1])
-            offsets = np.append(self.combat_rows[lo:hi, 1], np.uint64(path.stat().st_size))
-            for line in (path.parent / 'results.jsonl').read_text().splitlines():
-                game = json.loads(line)
-                span = game.get('sample_range')
-                if span is None:
-                    raise ValueError(f'{path}: value sampling requires recorded sample_range metadata')
-                if span['file'] != path.name:
-                    continue
-                begin, end = span['begin'], span['end']
-                if not 0 <= begin <= end <= offsets[-1]:
-                    raise ValueError(f'{path}: invalid combat sample range')
-                first, last = np.searchsorted(offsets, [begin, end])
-                if offsets[first] != begin or offsets[last] != end or last - first != game['decisions']:
-                    raise ValueError(f'{path}: combat range does not match sample records')
-                if last > first:
-                    spans.append((lo + first, lo + last))
-        combats = np.asarray(sorted(spans), dtype=np.int64).reshape(-1, 2)
-        if (not len(combats) or combats[0, 0] != 0 or combats[-1, 1] != len(rows)
+        rows, spans, start = [], [], 0
+        for file, (path, shard) in enumerate(zip(self.paths, self.shards)):
+            offsets = shard.offsets
+            rows.append(np.column_stack((np.full(len(offsets) - 1, file, dtype=np.uint64),
+                                         offsets[:-1], np.diff(offsets))))
+            spans.append(shard.combat_index(path) + start)
+            start += len(offsets) - 1
+        self.combat_rows = np.concatenate(rows)
+        combats = np.concatenate(spans)
+        combats = combats[np.argsort(combats[:, 0])]
+        if (not len(combats) or combats[0, 0] != 0 or combats[-1, 1] != start
                 or np.any(combats[1:, 0] != combats[:-1, 1])):
             raise ValueError('combat ranges must partition replay records')
         self.combats = combats
@@ -210,19 +245,27 @@ class Replay:
         return self._read(self.combat_rows[positions])
 
     def _read(self, picked):
+        if self.decoders is None or len(picked) < 2:
+            return self._decode(picked)
+        middle = len(picked) // 2
+        # The sampler owns RNG and accounting; decoding preserves sampled row order.
+        left, right = self.decoders.map(self._decode, (picked[:middle], picked[middle:]))
+        return left + right
+
+    def _decode(self, picked):
         rows = picked.tolist()
         requests = [row for row in rows if self.formats[row[0]] == TOKEN_FORMAT]
         legacy = iter(self.reader.read(requests)) if requests else iter(())
         records, pending_states = [], []
-        for file, offset, _ in rows:
+        for file, offset, size in rows:
             if self.formats[file] == SAMPLE_FORMAT:
-                raw = self._resident[file, offset]
+                raw = self.shards[file].raw[offset:offset + size]
                 version, state_bytes, actions, *targets = STATE_HEADER.unpack_from(raw)
-                if version != encoding_bridge.state_codec_version():
+                if version != self.codec_version:
                     raise ValueError('unsupported state codec version')
                 at = STATE_HEADER.size
                 order = np.frombuffer(raw, dtype=np.uint32, count=actions, offset=at + state_bytes).tolist()
-                pending_states.append((len(records), raw[at:at + state_bytes], order))
+                pending_states.append((len(records), bytes(raw[at:at + state_bytes]), order))
                 tokens = None
                 policy_at = at + state_bytes + actions * 4
             else:

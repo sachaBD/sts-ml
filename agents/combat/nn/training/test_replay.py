@@ -2,12 +2,16 @@
 import json
 from pathlib import Path
 import tempfile
+from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
-from agents.combat.nn.training.replay import HEADER, TOKEN_FORMAT as SAMPLE_FORMAT, TARGETS, Replay, index
+from agents.combat.nn.layout import LAYOUT
+from agents.combat.nn.training.replay import (HEADER, SAMPLE_FORMAT as PACKED_FORMAT, STATE_HEADER, TARGETS,
+                                              TOKEN_FORMAT as SAMPLE_FORMAT, Replay, ReplayStore, index)
 
 
 WIDTH = 5  # replay knows no encoding: any token width is a valid record
@@ -66,6 +70,32 @@ class ReplayTests(unittest.TestCase):
                         self.assertEqual(len(set(identities)), size)
                         self.assertTrue(set(identities) <= {1, 2, 3})
                     self.assertEqual(sum(replay.drawn.values()), 0)
+
+    def test_packed_shard_is_shared_and_parallel_decode_keeps_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'samples-0.bin'
+            header = STATE_HEADER.pack(1, 1, 1, *[0.] * len(TARGETS))
+            path.write_bytes(b''.join(header + bytes([i]) + bytes(8) for i in range(4)))
+            (root / 'results.jsonl').write_text(json.dumps(dict(
+                fight_id='test:1:a:0', won=False, decisions=4, sample_format=PACKED_FORMAT)))
+            both_workers = Barrier(2, timeout=5)
+
+            def encode(states, orders, encoding):
+                both_workers.wait()
+                return [np.full(LAYOUT.width, state[0], dtype=np.float32).tobytes() for state in states]
+
+            store = ReplayStore()
+            with patch('agents.combat.nn.encoding_bridge.state_codec_version', return_value=1):
+                with Replay([path], encoding='entity', store=store) as fresh:
+                    shard = fresh.shards[0]
+                with patch('agents.combat.nn.encoding_bridge.encode', side_effect=encode), \
+                        Replay([path], encoding='entity', store=store) as replay:
+                    self.assertIs(replay.shards[0], shard)
+                    rows = replay.groups['a'][[3, 1, 0, 3, 2]]
+                    self.assertEqual([int(tokens[0, 0]) for tokens, _, _ in replay._read(rows)], [3, 1, 0, 3, 2])
+            store.retain([])
+            self.assertNotIn(path, store.shards)
 
     def test_truncated_sample_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
