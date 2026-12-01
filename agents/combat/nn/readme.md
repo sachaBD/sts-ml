@@ -16,8 +16,4 @@ The network: two model types, each with its own input encoding, plus training.
 The player that uses the network to play fights is in [`../player`](../player). Run training through
 [the app](../../../apps/gumbel_nn_combat_expert_iteration/README.md).
 
-New exports of `value = "outcome"` models include the full softmax in the ONNX `outcome`
-output (`Prediction::outcome` in native inference). Column counts and order are defined in
-`layout.toml`. Backends carry the distribution without converting it to a combat reward.
-All models still expose the same win probability as `value` and the same action logits;
-older exports and `value = "win"` models have no `outcome` output.
+Older exports still work. Re-export an outcome checkpoint if you need the full distribution.
