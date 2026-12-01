@@ -115,7 +115,8 @@ public:
         if (!query_ || answers.size() != 1 || answers[0].logits.size() != query_->actions.size())
             throw std::invalid_argument{"voi: needs one prediction per query in legal action order"};
         query_.reset();
-        const auto& [value, logits] = answers[0];
+        const auto value = answers[0].value;
+        const auto& logits = answers[0].logits;
         if (nodes_.empty()) {
             nodes_.push_back({observed_, root_actions_, {}, 0, -1, value, shortlist(logits, s_.shortlist)});
             by_key_[{combat::observation_key(observed_), -1}] = 0;
