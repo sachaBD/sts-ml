@@ -87,6 +87,13 @@ Counts, weights, probabilities and window settings are saved atomically before c
 in `training/sampling/iterNNN.json`, outside interrupted iteration archives, and reused on
 recovery. No external weight file is needed. State variation, replay and evaluation are unchanged.
 
+## Policy microbatches
+
+Set `[training].token_buckets = [48, 64, 96, 128]` to group policy rows by token-count
+ceilings before splitting by the attention budget. Longer rows go into overflow; no rows
+are dropped. Each microbatch pads only to its longest row. `[]` uses only the attention
+budget, the default. The separate combat-balanced value pass is unchanged.
+
 ## Value sampling
 
 Set `[training].value_batch = 128` to give combats equal value weight rather than
@@ -100,13 +107,11 @@ and the existing row/deck-weighted held-out loss measure different distributions
 ## Value head
 
 `[model].value = "outcome"` predicts the combat's outcome as 20 bins: losses by enemy HP left, then wins
-by player HP fraction. By default, search uses only the win bins' mass. `value_loss` is the outcome
-cross-entropy; `win_loss` is the win BCE in either mode and is comparable across runs.
+by player HP fraction. `value_loss` is then the outcome cross-entropy; `win_loss` is comparable across both
+value modes.
 
-### HP reward (Gumbel, opt-in)
-
-With `[model].value = "outcome"`, add these keys under `[search]` and under any
-`[evaluation.sets.search]` that should use the same objective:
+To opt into HP-aware Gumbel search with an outcome model, add to `[search]` (and separately to any
+`[evaluation.sets.search]` where desired):
 
 ```toml
 win_bonus = 4
@@ -114,17 +119,9 @@ hp_weight = 1
 boss_hp_divisor = 4
 ```
 
-Defeats score zero; victories score `win_bonus + hp_weight * (end_hp / 100) / divisor`.
-Ending HP is measured before healing and is not capped at 100. The divisor applies to
-Act 1 and 2 bosses, which reliably lead to an act-transition heal. Act 3 bosses and the Heart
-use divisor 1: an isolated Act 3 fight doesn't establish whether a heal follows it.
-
-At unfinished leaves, search estimates the same reward using the outcome bins' win probability and
-HP midpoints, scaled by the state's current max HP. This can misestimate future max-HP changes;
-simulated terminal outcomes and rollouts use actual ending HP. Re-export older outcome models to
-include the additional inference output; checkpoints and replay need no conversion. Omit the keys to
-keep legacy win-only search; `hp_weight = 0` also keeps win-only preferences. HP weighting is not
-supported with `sieve_gain`, which has win-probability stopping rules.
+Re-export older outcome models before enabling this. The divisor applies to Act 1 and 2 bosses only;
+an isolated Act 3 boss fight doesn't establish whether a heal follows it. HP weighting is incompatible
+with `sieve_gain`'s win-probability stopping rules.
 
 `[model].auxiliary = true` adds training-only heads, weighted 0.25: HP lost and enemy HP lost by the start
 of our next turn (`round_loss`, on policy batches) and turns remaining (`turns_loss`, on value batches).

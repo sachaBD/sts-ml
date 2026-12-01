@@ -16,7 +16,7 @@ import torch
 from torch import nn
 import tomli_w
 
-from agents.combat.nn.model import CombatModel, LOSS_BINS, ModelSpec, WIN_BINS
+from agents.combat.nn.model import CombatModel, ModelSpec, outcome_distribution, outcome_win_probability
 
 # The model directory's description of itself: everything nn_play needs to know about the network.
 MANIFEST = 'network.toml'  # read by agents/combat/nn/network.cpp
@@ -54,7 +54,7 @@ def validate(deployments, cpu):
 
 
 class DeploymentReadout(nn.Module):
-    """Expose expected HP fraction weighted by victory probability for outcome models."""
+    """fp32 outputs; CUDA autocast when mixed_precision fixes compute precision."""
     def __init__(self, net, mixed_precision):
         super().__init__()
         self.net, self.mixed_precision = net, mixed_precision
@@ -64,14 +64,13 @@ class DeploymentReadout(nn.Module):
             if self.net.spec.value == 'win':
                 value, logits = self.net(tokens.float())
                 return value.float(), logits.float()
-            context, logits = self.net.prediction_heads(tokens.float())
-        wins = context[:, :LOSS_BINS + WIN_BINS].float().softmax(-1)[:, LOSS_BINS:]
-        midpoints = (torch.arange(WIN_BINS, dtype=torch.float32, device=wins.device) + 0.5) / WIN_BINS
-        return wins.sum(-1).clamp(0, 1), logits.float(), (wins * midpoints).sum(-1)
+            context, logits = self.net.inference_heads(tokens.float())
+        outcomes = outcome_distribution(context)
+        return outcome_win_probability(outcomes), logits.float(), outcomes
 
     def output_names(self):
         names = ['value', 'logits']
-        return names + ['winning_hp_fraction'] if self.net.spec.value == 'outcome' else names
+        return names + ['outcome'] if self.net.spec.value == 'outcome' else names
 
 
 class ModelExporter:
@@ -87,10 +86,10 @@ class ModelExporter:
             raise ValueError('export architecture differs from model')
         snapshot = deepcopy(net).cpu().eval()
         try:
-            cpu_readout = DeploymentReadout(snapshot, False).eval()
+            readout = DeploymentReadout(snapshot, False).eval()
             self.cache.write(snapshot, directory / CPU_MODEL, CPU_MODEL, lambda: torch.onnx.export(
-                cpu_readout, (snapshot.example_tokens(),), str(directory / CPU_MODEL), dynamo=True,
-                input_names=['tokens'], output_names=cpu_readout.output_names(),
+                readout, (snapshot.example_tokens(),), str(directory / CPU_MODEL), dynamo=True,
+                input_names=['tokens'], output_names=readout.output_names(),
                 dynamic_shapes={'tokens': {0: torch.export.Dim('batch'), 1: torch.export.Dim('tokens')}}))
             snapshot.to('cuda' if self.mixed_precision else 'cpu')
             for deployment in self.deployments:

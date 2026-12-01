@@ -1,10 +1,10 @@
 #pragma once
 // The model contract (ONNX): "tokens" [batch, tokens, width] -> "value" [batch] in [0, 1], "logits" [batch, tokens].
+// Optional "outcome" [batch, bins] and "thinking" [batch, rounds] are additional readouts.
 // Rows are padded with all-zero tokens; a row's legal actions are its last `actions` tokens.
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,7 +19,7 @@ struct Prediction {
     float value;
     std::vector<float> logits;  // one per legal action
     std::vector<float> thinking{};
-    std::optional<float> winning_hp_fraction{};
+    std::vector<float> outcome{};  // absent on older models and win-only models
 };
 
 // The Actor owns both views, unchanged, until the reply.

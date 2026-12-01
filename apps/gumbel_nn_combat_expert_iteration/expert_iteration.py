@@ -159,7 +159,8 @@ class ExpertIteration:
                     self.control.status(stage=stage, phase='train', done=counters.step,
                                         total=counters.total, directory=str(directory))
                 trained = self.learner.fit(replay, t.steps, t.batch, value_batch=t.value_batch, lr=t.lr_at(it),
-                                          log=lambda line: print(f'  {line}', flush=True), on_counters=report)
+                                          log=lambda line: print(f'  {line}', flush=True), on_counters=report,
+                                          token_buckets=t.token_buckets)
             (self.control.iteration(it) / 'replay.json').write_text(json.dumps(dict(
                 available=replay.available, selected=replay.selected, drawn=replay.drawn), indent=2))
             states = len(replay)

@@ -97,6 +97,7 @@ class Training:
     balanced_replay: bool
     prune_replay: bool = resumable()
     device: str
+    token_buckets: tuple[int, ...] = ()
     value_batch: int = 0  # 0: shared samples; positive: one state from each of this many distinct combats
     lr_half_life: int = 0  # iterations to halve lr's distance to lr_final; 0 keeps lr constant
     lr_final: float = 0.0
@@ -216,6 +217,8 @@ def validate(c):
     need(t.steps > 0 and t.batch > 0 and t.lr > 0 and t.replay_window > 0 and t.max_train_rows >= 0
          and t.value_batch >= 0,
          'training: positive steps, batch, lr, replay_window; nonnegative max_train_rows, value_batch')
+    need(all(a < b for a, b in zip((0,) + t.token_buckets, t.token_buckets)),
+         'training: token_buckets must be positive and strictly increasing')
     need(not t.value_batch or t.max_train_rows == 0, 'value_batch requires max_train_rows = 0')
     need(t.lr_half_life >= 0 and 0 <= t.lr_final < t.lr, 'training: nonnegative lr_half_life, lr_final in [0, lr)')
     need(t.lr_half_life or t.lr_final == 0, 'training: lr_final requires lr_half_life')

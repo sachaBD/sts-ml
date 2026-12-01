@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 namespace stsrl::infra {
@@ -27,7 +28,7 @@ public:
         for (std::size_t i = 0; i < session_.GetOutputCount(); ++i) {
             const std::string name{session_.GetOutputNameAllocated(i, Ort::AllocatorWithDefaultOptions{}).get()};
             if (name == "thinking") thinking_ = add_output("thinking");
-            if (name == "winning_hp_fraction") winning_hp_ = add_output("winning_hp_fraction");
+            if (name == "outcome") outcome_ = add_output("outcome");
         }
     }
 
@@ -64,6 +65,27 @@ private:
         return outputs_.size() - 1;
     }
 
+    struct Readout {
+        const float* data = nullptr;
+        std::size_t width = 0;
+
+        std::vector<float> row(std::size_t i) const {
+            if (!width) return {};
+            return {data + i * width, data + (i + 1) * width};
+        }
+    };
+
+    Readout readout(const std::vector<Ort::Value>& values, std::optional<std::size_t> index, std::size_t batch) const {
+        if (!index) return {};
+        const auto& value = values[*index];
+        const auto type = value.GetTensorTypeAndShapeInfo();
+        const auto dims = type.GetShape();
+        if (type.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+            dims.size() != 2 || dims[0] != std::int64_t(batch) || dims[1] < 0)
+            throw std::invalid_argument{std::string{outputs_[*index]} + " must be float32 [batch, width]"};
+        return {value.GetTensorData<float>(), std::size_t(dims[1])};
+    }
+
     std::vector<Prediction> run(std::span<const Tokens* const> rows) {
         int longest = 0;
         for (const auto* t : rows) longest = std::max(longest, t->count);
@@ -77,30 +99,14 @@ private:
         auto result = session_.Run(Ort::RunOptions{nullptr}, inputs.data(), &tensor, 1, outputs_.data(), outputs_.size());
         const float* value = result[0].GetTensorData<float>();
         const float* logits = result[1].GetTensorData<float>();
-        std::size_t rounds = 0;
-        if (thinking_) {
-            const auto dims = result[*thinking_].GetTensorTypeAndShapeInfo().GetShape();
-            if (dims.size() != 2 || dims[0] != std::int64_t(rows.size()))
-                throw std::invalid_argument{"thinking must be [batch, rounds]"};
-            rounds = std::size_t(dims[1]);
-        }
-        const float* hp = nullptr;
-        if (winning_hp_) {
-            const auto& output = result[*winning_hp_];
-            if (output.GetTensorTypeAndShapeInfo().GetShape() != std::vector<std::int64_t>{std::ssize(rows)})
-                throw std::invalid_argument{"winning_hp_fraction must be [batch]"};
-            hp = output.GetTensorData<float>();
-        }
+        const auto thinking = readout(result, thinking_, rows.size());
+        const auto outcome = readout(result, outcome_, rows.size());
         std::vector<Prediction> out;
         out.reserve(rows.size());
         for (std::size_t b = 0; b < rows.size(); ++b) {
             const float* row = logits + b * longest;
-            out.push_back({value[b], {row + rows[b]->count - rows[b]->actions, row + rows[b]->count}});
-            if (hp) out.back().winning_hp_fraction = hp[b];
-            if (rounds) {
-                const float* gains = result[*thinking_].GetTensorData<float>() + b * rounds;
-                out.back().thinking.assign(gains, gains + rounds);
-            }
+            out.push_back({value[b], {row + rows[b]->count - rows[b]->actions, row + rows[b]->count},
+                           thinking.row(b), outcome.row(b)});
         }
         return out;
     }
@@ -110,7 +116,7 @@ private:
     const int lanes_, batch_;
     int width_ = 0;
     std::vector<const char*> outputs_{"value", "logits"};
-    std::optional<std::size_t> thinking_, winning_hp_;
+    std::optional<std::size_t> thinking_, outcome_;
 };
 }  // namespace
 

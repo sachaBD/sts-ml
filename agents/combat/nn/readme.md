@@ -15,3 +15,5 @@ The network: two model types, each with its own input encoding, plus training.
 
 The player that uses the network to play fights is in [`../player`](../player). Run training through
 [the app](../../../apps/gumbel_nn_combat_expert_iteration/README.md).
+
+Older exports still work. Re-export an outcome checkpoint if you need the full distribution.

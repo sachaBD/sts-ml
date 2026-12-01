@@ -5,9 +5,11 @@ from dataclasses import dataclass, field
 import torch
 from torch import Tensor, nn
 
+from agents.combat.nn.layout import LAYOUT
+
 
 # Outcome bins on one margin axis: losses by enemy HP left (most first), then wins by player HP (least first).
-LOSS_BINS = WIN_BINS = 10
+LOSS_BINS, WIN_BINS = LAYOUT.outcome.loss_bins, LAYOUT.outcome.win_bins
 # Training-only predictions after the value logits when spec.auxiliary; layout.toml [sample].targets names.
 AUXILIARY = ('hp_lost', 'enemy_hp_lost', 'turns_remaining')
 
@@ -39,13 +41,20 @@ def context_width(spec: ModelSpec) -> int:
     return value_width(spec) + len(AUXILIARY) * spec.auxiliary
 
 
+def outcome_distribution(context: Tensor) -> Tensor:
+    return context.float()[:, :LOSS_BINS + WIN_BINS].softmax(-1)
+
+
+def outcome_win_probability(outcomes: Tensor) -> Tensor:
+    # Summed softmax mass can round above 1; NaNs must still propagate.
+    return outcomes[:, LOSS_BINS:].sum(-1).clamp(0, 1)
+
+
 def win_probability(context: Tensor, spec: ModelSpec) -> Tensor:
     """Context readout [B, context_width] -> [B]; a NaN row stays NaN."""
-    value = context.float()[:, :value_width(spec)]
     if spec.value == 'win':
-        return torch.sigmoid(value[:, 0])
-    # Summed softmax mass can round above 1 in fp32 or fp16; NaNs must still propagate.
-    return value.softmax(-1)[:, LOSS_BINS:].sum(-1).clamp(0, 1)
+        return torch.sigmoid(context.float()[:, 0])
+    return outcome_win_probability(outcome_distribution(context))
 
 
 class CombatModel(nn.Module, ABC):
@@ -75,11 +84,11 @@ class CombatModel(nn.Module, ABC):
         raise NotImplementedError
 
     def forward(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
-        context, logits = self.prediction_heads(tokens)
+        context, logits = self.inference_heads(tokens)
         return win_probability(context, self.spec), logits
 
-    def prediction_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
-        """Inference readout with token-shape-dependent dimensions only, for export."""
+    def inference_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
+        """Like heads(), but with dimensions depending only on input shape, for export."""
         return self.heads(tokens)
 
     @abstractmethod

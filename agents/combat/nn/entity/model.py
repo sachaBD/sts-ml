@@ -41,8 +41,8 @@ class EntityModel(CombatModel):
         _, keep = self._group_masks(EntityRows(tokens))
         return self._heads(tokens, int(keep.sum(dim=1).max()))
 
-    def prediction_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
-        # Every row keeps a slot so exported dimensions do not depend on the token content.
+    def inference_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
+        # Every row keeps a slot so exported dimensions do not depend on token content.
         return self._heads(tokens, tokens.shape[1])
 
     def _heads(self, tokens: Tensor, capacity: int) -> tuple[Tensor, Tensor]:

@@ -97,6 +97,23 @@ class ReplayTests(unittest.TestCase):
             store.retain([])
             self.assertNotIn(path, store.shards)
 
+    def test_width_buckets_keep_all_rows_and_respect_attention_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = samples(Path(tmp) / 'a', [('a', 3, 1, 1)])
+            lengths = [9, 3, 5, 4, 3, 8, 2, 8, 3]
+            records = [(np.full((n, WIDTH), i, np.float32), np.array([1.], np.float32), np.zeros(len(TARGETS)))
+                       for i, n in enumerate(lengths)]
+            with Replay([path]) as replay, patch.object(replay, 'sample', return_value=records):
+                batches = list(replay.batches(len(records), attention_cells=100, widths=(3, 5, 8)))
+            self.assertCountEqual([int(i) for x, _, _ in batches for i in x[:, 0, 0]], range(len(records)))
+            for x, policy, _ in batches:
+                n, width, _ = x.shape
+                self.assertLessEqual(n * width**2, 100)
+                original = [lengths[int(i)] for i in x[:, 0, 0]]
+                self.assertEqual(width, max(original))
+                self.assertEqual(len({sum(length > ceiling for ceiling in (3, 5, 8)) for length in original}), 1)
+                self.assertEqual([int(i) + 1 for i in policy.argmax(1)], original)
+
     def test_truncated_sample_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = samples(Path(tmp) / 'iter001', [('a', 3, 1, 1)])
