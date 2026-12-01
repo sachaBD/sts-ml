@@ -8,6 +8,7 @@
 #include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
 
 using namespace stsrl::search;
 using stsrl::combat::legal_actions;
@@ -209,13 +210,30 @@ TEST(Gumbel, ASingleLegalMoveGetsProbabilityOne) {
 namespace {
 const Action brew{sts::search::ActionType::POTION, 0};
 
-// With no free potion slot, drinking Entropic Brew returns to the same observation.
+// With no free potion slot, drinking Entropic Brew returns to the same observation whenever a world brews it again.
 sts::BattleContext brew_loop() {
-    auto state = stsrl::scenarios::jaw_worm(13);
-    state.seed = 52;  // a fight whose sampled worlds brew Entropic Brew again
-    state.potionCapacity = state.potionCount = 2;
-    state.potions[0] = sts::Potion::ENTROPIC_BREW;
-    state.potions[1] = sts::Potion::COLORLESS_POTION;
+    static const auto state = [] {
+        auto candidate = stsrl::scenarios::jaw_worm(13);
+        candidate.potionCapacity = candidate.potionCount = 2;
+        candidate.potions[0] = sts::Potion::ENTROPIC_BREW;
+        candidate.potions[1] = sts::Potion::COLORLESS_POTION;
+        auto probe = settings();
+        probe.particles = 1;
+        probe.considered_actions = 1;
+        probe.simulations = 1;
+        for (candidate.seed = 1; candidate.seed <= 1000; ++candidate.seed) {
+            Gumbel search{candidate, probe, 1};
+            const auto& query = search.pending().front();
+            auto answer = flat(query);
+            for (std::size_t i = 0; i < query.actions.size(); ++i)
+                if (query.actions[i] == brew) answer.logits[i] = 5.f;
+            testing::internal::CaptureStderr();
+            search.evaluated({&answer, 1});
+            testing::internal::GetCapturedStderr();
+            if (search.pending().empty()) return candidate;
+        }
+        throw std::runtime_error{"brew_loop: no seed rolled Entropic Brew"};
+    }();
     return state;
 }
 }  // namespace
