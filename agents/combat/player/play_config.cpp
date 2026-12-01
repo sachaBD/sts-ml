@@ -1,6 +1,7 @@
 #include "agents/combat/player/play_config.hpp"
 #include "agents/combat/search/config.hpp"
 #include "agents/combat/search/sift_sieve/sift_sieve.hpp"
+#include "agents/combat/search/voi/voi.hpp"
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -73,6 +74,16 @@ PlayConfig parse(const toml::table& root) {
         c.full_search = gumbel.factory();
         gumbel.gumbel_scale = 0;  // cheap searches only move the fight on
         c.cheap_search = gumbel.factory();
+    } else if (algorithm == "voi") {
+        search::voi::Settings voi{.price = search.get<double>("price"), .shortlist = search.get<int>("shortlist"),
+                                  .model = {.prior_scale = search.get<double>("prior_scale"),
+                                            .shared_sd = search.get<double>("shared_sd"),
+                                            .nn_sd = search.get<double>("nn_sd"),
+                                            .world_sd = search.get<double>("world_sd"),
+                                            .action_sd = search.get<double>("action_sd")}};
+        const int cap = search.get<int>("sims");  // probes per decision
+        c.full_search = c.cheap_search = search::voi::factory(voi);
+        c.budget = {.full = cap, .cheap = cap, .full_share = 1};
     } else {
         throw std::invalid_argument{"unknown [search].algorithm: " + algorithm};
     }
