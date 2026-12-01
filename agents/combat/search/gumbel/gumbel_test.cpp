@@ -690,7 +690,9 @@ TEST(CombatReward, EndingHpNotMaxHpDeterminesTerminalReward) {
         EXPECT_DOUBLE_EQ(reward.terminal(state), regular);
     }
     state.player.curHp = state.player.maxHp = 120;
-    EXPECT_GT(reward.terminal(state) - reward.win_bonus, reward.hp_weight);
+    EXPECT_DOUBLE_EQ(reward.terminal(state) - reward.win_bonus, 1);
+    state.encounter = CHAMP;
+    EXPECT_DOUBLE_EQ(reward.terminal(state) - reward.win_bonus, 1 / reward.boss_hp_divisor);
     state.outcome = sts::Outcome::PLAYER_LOSS;
     EXPECT_DOUBLE_EQ(reward.terminal(state), 0);
 }
@@ -703,7 +705,8 @@ TEST(Gumbel, HpRewardUsesTheNetworkExpectationAndExactTerminalHp) {
     Gumbel search{root, s, 1};
     const auto result = run(search, [](const Query& q) {
         auto e = flat(q);
-        e.winning_hp_fraction = 0.25f;
+        static constexpr float bins[] = {0.5f};
+        e.winning_hp_bins = bins;
         return e;
     });
     const auto graph = search.graph();
@@ -713,6 +716,15 @@ TEST(Gumbel, HpRewardUsesTheNetworkExpectationAndExactTerminalHp) {
     ASSERT_TRUE(wins_now(root, result.action));
     const double expected_win = s.reward.win_bonus + double(root.player.curHp) / 100;
     EXPECT_FLOAT_EQ(result.value, expected_win);
+}
+
+TEST(CombatReward, CapsEachOutcomeBeforeAveraging) {
+    auto state = stsrl::scenarios::jaw_worm(7);
+    state.player.maxHp = 160;  // bin midpoints at 40 and 120 HP
+    const float bins[] = {0.25f, 0.25f};  // total win probability is 0.5
+    const Evaluation prediction{0.5f, {}, bins};
+    const CombatReward reward{.win_bonus = 4, .hp_weight = 1};
+    EXPECT_DOUBLE_EQ(reward.estimate(state, prediction) - 2, 0.25 * 0.4 + 0.25);
 }
 
 TEST(Gumbel, HpRewardRejectsWinOnlyPredictions) {
@@ -725,6 +737,7 @@ TEST(Gumbel, HpRewardRejectsWinOnlyPredictions) {
 TEST(CombatReward, RolloutMixInterpolatesTheReward) {
     auto root = stsrl::scenarios::jaw_worm(7);
     root.monsters.arr[0].curHp = 1;
+    root.player.curHp = root.player.maxHp = 120;
     auto run_with_mix = [&](double mix) {
         const SearchConfig config{.sims = 0, .particles = 1, .gumbel_scale = 0, .rollout_mix = mix,
                                   .reward = {.win_bonus = 4, .hp_weight = 1, .boss_hp_divisor = 4}};
@@ -732,11 +745,12 @@ TEST(CombatReward, RolloutMixInterpolatesTheReward) {
         const auto search = config.create(root, 0, random);
         return run(*search.search, [](const Query& q) {
             auto e = flat(q);
-            e.winning_hp_fraction = 0.25f;
+            static constexpr float bins[] = {0.5f};
+            e.winning_hp_bins = bins;
             return e;
         }).value;
     };
     const float rollout = run_with_mix(1);
-    EXPECT_GT(rollout, 4);
+    EXPECT_FLOAT_EQ(rollout, 5);
     EXPECT_FLOAT_EQ(run_with_mix(0.5), (run_with_mix(0) + rollout) / 2);
 }

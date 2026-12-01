@@ -29,11 +29,7 @@ public:
             const bool won = state.outcome == sts::Outcome::PLAYER_VICTORY;
             auto& e = blended[q];
             e.value = float((1 - mix_) * e.value + mix_ * won);
-            if (e.winning_hp_fraction) {
-                // Gumbel converts back to absolute HP using the query's max HP, not the rollout's.
-                const double rollout_hp = won ? double(state.player.curHp) / queries[q].state.player.maxHp : 0;
-                e.winning_hp_fraction = float((1 - mix_) * *e.winning_hp_fraction + mix_ * rollout_hp);
-            }
+            e.rollout_hp = {mix_, won ? state.player.curHp : 0};
         }
         inner_->evaluated(blended);
     }

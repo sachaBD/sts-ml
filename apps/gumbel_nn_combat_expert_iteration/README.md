@@ -119,7 +119,7 @@ hp_weight = 1
 boss_hp_divisor = 4
 ```
 
-Re-export older outcome models before enabling this. The divisor applies to Act 1 and 2 bosses only;
+The HP bonus is capped at `1.0` before the boss discount. Re-export older outcome models before enabling this. The divisor applies to Act 1 and 2 bosses only;
 an isolated Act 3 boss fight doesn't establish whether a heal follows it. HP weighting is incompatible
 with `sieve_gain`'s win-probability stopping rules.
 

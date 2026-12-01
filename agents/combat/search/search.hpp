@@ -4,7 +4,6 @@
 #include "sim/search/Action.h"
 #include <functional>
 #include <memory>
-#include <optional>
 #include <random>
 #include <span>
 #include <type_traits>
@@ -23,7 +22,12 @@ struct Query {
 struct Evaluation {
     WinProbability value;
     std::vector<float> logits;
-    std::optional<float> winning_hp_fraction{};  // E[HP fraction * won], not conditioned on victory
+    // Win-bin probability masses, ordered by increasing HP fraction; borrowed for evaluated().
+    std::span<const float> winning_hp_bins{};
+    struct RolloutHp {
+        double mix = 0;
+        int winning_hp = 0;  // zero on defeat or timeout
+    } rollout_hp{};
 };
 
 struct Result {
