@@ -1,12 +1,11 @@
-"""Builds the app's input files once, offline. A fights file is JSON lines, one playable fight per line:
-{"fight_id": ..., "start": <fight start, environments/combat/fight_start.hpp>}.
+"""Builds the app's input files once, offline. Fights files are described in environments/combat/starts.py.
 
-  python -m apps.gumbel_nn_combat_expert_iteration.tools.make_fights decks DECKS.toml OUT.jsonl
+  python -m apps.gumbel_nn_combat_expert_iteration.tools.make_fights decks DECKS.toml OUT.parquet
       Training fights: one per [[deck]] (name, starts parquet, deck_id, hp, max_hp); fight_id is the deck name.
 
-  python -m apps.gumbel_nn_combat_expert_iteration.tools.make_fights teacher TRAINING.jsonl RUN:DIRECTORY OUT_DIR
+  python -m apps.gumbel_nn_combat_expert_iteration.tools.make_fights teacher TRAINING.parquet RUN:DIRECTORY OUT_DIR
           --name NAME --fights-per-deck N [--generated-per-deck M --namespace NS] [--baseline NAME=RUN:DIRECTORY ...]
-      Evaluation on a teacher run's fights, for paired comparison: OUT_DIR/fights.jsonl, baselines.json (each
+      Evaluation on a teacher run's fights, for paired comparison: OUT_DIR/fights.parquet, baselines.json (each
       player's result per fight it completed) and cohorts.json (decks with teacher fights are `original`,
       generated-only decks `added`). A player's results are RUN's out/DIRECTORY/results.jsonl.
 """
@@ -18,7 +17,7 @@ import tomllib
 import pyarrow.parquet as pq
 
 from apps.gumbel_nn_combat_expert_iteration.files import read_jsonl
-from environments.combat.starts import fights
+from environments.combat.starts import fights, read_fights, write_fights
 from runs.run import run_dir
 
 from apps.gumbel_nn_combat_expert_iteration.reporting import deck_of
@@ -80,10 +79,6 @@ def teacher_fights(training, teacher, name, fights_per_deck, generated_per_deck=
     return out, won, cohorts
 
 
-def write_fights(path, rows):
-    path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
@@ -106,11 +101,11 @@ def main():
         return
     if a.generated_per_deck and not a.namespace:
         p.error('--generated-per-deck needs --namespace')
-    rows, baselines, cohorts = teacher_fights(read_jsonl(a.training), a.teacher, a.name, a.fights_per_deck,
+    rows, baselines, cohorts = teacher_fights(read_fights(a.training), a.teacher, a.name, a.fights_per_deck,
                                               a.generated_per_deck, a.namespace,
                                               [b.split('=', 1) for b in a.baseline])
     a.out.mkdir(parents=True, exist_ok=True)
-    write_fights(a.out / 'fights.jsonl', rows)
+    write_fights(a.out / 'fights.parquet', rows)
     (a.out / 'baselines.json').write_text(json.dumps(baselines, indent=2) + '\n')
     (a.out / 'cohorts.json').write_text(json.dumps(cohorts, indent=2) + '\n')
 

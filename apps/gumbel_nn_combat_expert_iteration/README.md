@@ -41,7 +41,7 @@ See the preset for a complete config.
 ```toml
 [[evaluation.sets]]
 name = "validation"
-fights = "path/to/validation.jsonl"
+fights = "path/to/validation.parquet"
 at = [0]
 every = 3
 [evaluation.sets.search]  # owned by nn_play: agents/combat/player/play_config.hpp
@@ -53,7 +53,7 @@ particles = 8
 
 `at` adds iterations; `every = 0` disables periodic evaluation. `[evaluation] sets = []` disables all sets.
 Schedules and ordering may change on resume; names, fights, and search settings may not.
-Inputs are frozen at `inputs/evaluation/NAME.jsonl`; results go to `training/test/iterNNN/NAME/`,
+Inputs are frozen at `inputs/evaluation/NAME.parquet`; results go to `training/test/iterNNN/NAME/`,
 with one completion log row per set. Due sets with identical search settings share one worker process;
 its live telemetry and raw results are under `training/test/batches/iterNNN/`. Recovery retries only
 uncommitted sets.

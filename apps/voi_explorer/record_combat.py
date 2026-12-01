@@ -1,5 +1,4 @@
 import argparse
-from itertools import islice
 import json
 from math import isfinite
 from pathlib import Path
@@ -11,6 +10,7 @@ from agents.combat.search.voi.table import (
     DEFAULT_SHORTLIST, adaptive_belief,
 )
 from apps.voi_combat.client import exchange
+from environments.combat.starts import read_fights
 
 from .decision import decision_probes
 
@@ -62,12 +62,12 @@ def main():
         parser.error('invalid selector settings')
     scorer = RowScorer.load(args.scorer) if args.scorer else DEFAULT_SCORER
     mode = 'w' if args.overwrite else 'x'
-    with args.starts.open() as starts, args.out.open(mode) as out:
+    with args.out.open(mode) as out:
         with subprocess.Popen([args.bridge, args.model, '--trace'], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as proc:
             try:
-                for line in islice(starts, args.limit):
-                    fight = record_fight(proc, json.loads(line), args.price, args.budget,
+                for row in read_fights(args.starts, args.limit):
+                    fight = record_fight(proc, row, args.price, args.budget,
                                          shortlist=args.shortlist, probe_sd=args.probe_sd,
                                          prior_scale=args.prior_scale, initial_sd_cap=args.initial_sd_cap,
                                          scorer=scorer,

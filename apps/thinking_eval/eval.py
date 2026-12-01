@@ -13,6 +13,7 @@ import numpy as np
 from agents.combat.nn import encoding_bridge
 from agents.combat.nn.layout import LAYOUT
 from agents.combat.player.play import gpu_environment
+from environments.combat.starts import read_fights
 
 BUDGETS = (8, 24, 64, 160)  # Historical ThinkingHead export and Horizon grade slots.
 THINKING_ROUNDS = len(BUDGETS)
@@ -35,7 +36,7 @@ def parse_named_path(spec):
 def sample_fights(paths, per_file=None, seed=229):
     selected = []
     for idx, path in enumerate(paths):
-        rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+        rows = read_fights(path)
         source = Path(path).stem
         if per_file is not None and per_file < len(rows):
             rows = random.Random(seed + idx).sample(rows, per_file)
@@ -421,7 +422,7 @@ def main():
     p_run = sub.add_parser('run', help='Collect validation states with full search and evaluate ThinkingHead models')
     p_run.add_argument('--collect-model', type=Path, required=True, help='Exported model dir for trajectory + search')
     p_run.add_argument('--eval-model', action='append', default=[], help='NAME=EXPORTED_MODEL_DIR (repeatable)')
-    p_run.add_argument('--fights', type=Path, nargs='+', required=True, help='Fight JSONL files')
+    p_run.add_argument('--fights', type=Path, nargs='+', required=True, help='Fights files (environments/combat/starts.py)')
     p_run.add_argument('--per-file', type=int, default=500, help='Sampled fights per file (0 = all)')
     p_run.add_argument('--seed', type=int, default=229)
     p_run.add_argument('--out', type=Path, required=True)

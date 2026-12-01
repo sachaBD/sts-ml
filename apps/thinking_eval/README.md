@@ -2,7 +2,7 @@
 
 Sample one multi-action decision per fight along the greedy policy. At that position, run two deep Gumbel searches on independent world draws and save their action values. This estimates **how much better a searched move looked than the prior move**; it does not measure the payoff of a particular extra probe or replace a full-fight benchmark. Ranking by draw A and scoring against draw B helps show how much of the measured regret is reproducible. Per-action values are search estimates, not ground truth; the legacy metric uses the minimum visited value when the prior was unvisited.
 
-Use held-out starts with distinct fight IDs and preferably distinct decks. Input files use the usual JSONL `fight_id` and `start` fields. Example smoke run from the repository root:
+Use held-out starts with distinct fight IDs and preferably distinct decks. Input files are fights files ([`environments/combat/starts.py`](../../environments/combat/starts.py)). Example smoke run from the repository root:
 
 ```sh
 cmake --build build/main --target thinking_eval_collect _encoding_bridge

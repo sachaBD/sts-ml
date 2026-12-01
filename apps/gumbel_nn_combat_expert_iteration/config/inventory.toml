@@ -8,7 +8,7 @@ recovery_retries = 2
 min_free_gib = 10
 
 [starts]
-fights = "runs/benchmark/champ-full-corpus-v2/frozen/training.jsonl"
+fights = "runs/benchmark/champ-full-corpus-v2/frozen/training.parquet"
 per_iteration = 10000
 history_iterations = 10
 win_rate_prior_strength = 1.0
@@ -67,12 +67,12 @@ shutdown_timeout_ms = 5000
 
 [evaluation]
 baselines = "runs/benchmark/legacy-core50-extended10/baselines.json"
-final_fights = "runs/benchmark/champ-full-corpus-v2/frozen/final.jsonl"
+final_fights = "runs/benchmark/champ-full-corpus-v2/frozen/final.parquet"
 cohorts = "runs/benchmark/champ-full-corpus-v2/frozen/cohorts.json"
 
 [[evaluation.sets]]
 name = "validation"
-fights = "runs/benchmark/champ-full-corpus-v2/frozen/validation.jsonl"
+fights = "runs/benchmark/champ-full-corpus-v2/frozen/validation.parquet"
 at = [0]
 every = 3
 [evaluation.sets.search]
@@ -83,7 +83,7 @@ particles = 8
 
 [[evaluation.sets]]
 name = "legacy_core"
-fights = "runs/benchmark/legacy-core50-extended10/legacy_core.jsonl"
+fights = "runs/benchmark/legacy-core50-extended10/legacy_core.parquet"
 at = [0]
 every = 3
 [evaluation.sets.search]
@@ -94,7 +94,7 @@ particles = 8
 
 [[evaluation.sets]]
 name = "legacy_extended"
-fights = "runs/benchmark/legacy-core50-extended10/legacy_extended.jsonl"
+fights = "runs/benchmark/legacy-core50-extended10/legacy_extended.parquet"
 at = [0]
 every = 3
 [evaluation.sets.search]

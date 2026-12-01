@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from sts_lightspeed.enums import CARDS
 
 from agents.combat.search.voi.scorer import DEFAULT_SCORER, RowScorer
+from environments.combat.starts import read_fights
 from agents.combat.search.voi.table import (
     Belief, DEFAULT_INITIAL_SD_CAP, DEFAULT_PRIOR_SCALE, DEFAULT_PROBE_SD,
     DEFAULT_SHORTLIST, adaptive_belief, buy,
@@ -167,10 +168,7 @@ def main():
         parser.error('live replay requires --bridge, --model, --starts, and --recordings')
     starts = {}
     if args.starts:
-        with args.starts.open() as rows:
-            for line in rows:
-                row = json.loads(line)
-                starts[row['fight_id']] = row['start']
+        starts = {row['fight_id']: row['start'] for row in read_fights(args.starts)}
     fights = []
     if args.recordings:
         with args.recordings.open() as rows:

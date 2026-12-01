@@ -1,11 +1,13 @@
-"""Fight starts (environments/combat/fight_start.hpp): fresh-seeded copies, seeded the way the simulator seeds them, and
-draws from a pool of decks with their starts varied."""
+"""Fight starts (environments/combat/fight_start.hpp): fights files, fresh-seeded copies, seeded the way the simulator
+seeds them, and draws from a pool of decks with their starts varied."""
 import copy
 from dataclasses import dataclass
 import hashlib
 import random
 from statistics import NormalDist
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
 
 MASK = (1 << 64) - 1
@@ -27,6 +29,46 @@ ACT_BOSSES = {1: ('SLIME_BOSS', 'THE_GUARDIAN', 'HEXAGHOST'), 2: ('AUTOMATON', '
               3: ('AWAKENED_ONE', 'TIME_EATER', 'DONU_AND_DECA'), 4: ('THE_HEART',)}
 # Empty potion slots entering Champ, fit by eye to ~8.1k A20 Ironclad wins (Mega Crit run histories).
 EMPTY_SLOTS = {0: 0.75, 1: 0.15, 2: 0.07, 3: 0.03}
+
+
+def _required(name, kind):
+    return pa.field(name, kind, nullable=False)
+
+
+def _struct(*fields):
+    return pa.struct([_required(name, kind) for name, kind in fields])
+
+
+def _list(kind):
+    return pa.list_(_required('item', kind))
+
+
+_RNG = _struct(('counter', pa.int32()), ('seed0', pa.uint64()), ('seed1', pa.uint64()))
+START = _struct(
+    ('seed', pa.uint64()), ('ascension', pa.int32()), ('act', pa.int32()), ('floor', pa.int32()),
+    ('encounter', pa.int32()), ('cur_room', pa.int32()), ('last_room', pa.int32()), ('burning_elite_buff', pa.int32()),
+    ('hp', pa.int32()), ('max_hp', pa.int32()), ('gold', pa.int32()), ('misc_rng', _RNG), ('potion_rng', _RNG),
+    ('potion_capacity', pa.int32()), ('potions', _list(pa.int32())),
+    ('relics', _list(_struct(('id', pa.int32()), ('data', pa.int32())))),
+    ('deck', _list(_struct(('id', pa.int32()), ('upgraded', pa.bool_()), ('misc', pa.int32())))),
+    ('bottled', _list(pa.int32())))
+# A fights file is Parquet, one row per playable fight: its fight_id and its start, every field required.
+FIGHTS = pa.schema([_required('fight_id', pa.string()), _required('start', START)])
+
+
+def write_fights(path, fights):
+    """Writes fights ([{fight_id, start}]) as a fights file; a missing, extra or mistyped field is an error."""
+    fights = list(fights)
+    keys = set(FIGHTS.names), set(START.names)
+    if bad := next((f for f in fights if (set(f), set(f['start'])) != keys), None):
+        raise ValueError(f'{bad.get("fight_id")}: fields differ from the fights schema')
+    pq.write_table(pa.Table.from_pylist(fights, schema=FIGHTS), path, compression='zstd')
+
+
+def read_fights(path, limit=None):
+    """The fights ([{fight_id, start}]) in a fights file, the first `limit` of them if given."""
+    table = pq.read_table(path, schema=FIGHTS)
+    return (table if limit is None else table.slice(0, limit)).to_pylist()
 
 
 def rng_state(seed):

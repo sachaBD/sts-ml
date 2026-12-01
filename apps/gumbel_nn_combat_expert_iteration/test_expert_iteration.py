@@ -9,6 +9,7 @@ import torch
 
 from agents.combat.nn.training import learner
 from agents.combat.nn.model import ModelSpec
+from environments.combat.starts import write_fights
 from . import expert_iteration
 from .config import load
 from .reporting import deck_of
@@ -75,6 +76,13 @@ shutdown_timeout_ms = 123
 """ + EVALUATION
 
 
+RNG = dict(counter=0, seed0=1, seed1=2)
+START = dict(seed=0, ascension=20, act=2, floor=33, encounter=39, cur_room=6, last_room=1, burning_elite_buff=-1,
+             hp=40, max_hp=80, gold=0, misc_rng=RNG, potion_rng=RNG, potion_capacity=2, potions=[1, 1], relics=[],
+             deck=[], bottled=[-1, -1, -1])
+VALIDATION = [dict(fight_id='t', start=START)]
+
+
 class ExpertIterationInvariants(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -82,10 +90,10 @@ class ExpertIterationInvariants(unittest.TestCase):
         self.out = Path(self.tmp.name)
         (self.out / 'inputs').mkdir()
         (self.out / 'config.toml').write_text(CONFIG)
-        self.decks = [dict(fight_id=name, start=dict(hp=40, max_hp=80)) for name in 'abc']
-        (self.out / 'inputs/starts.json').write_text(json.dumps(self.decks))
+        self.decks = [dict(fight_id=name, start=START) for name in 'abc']
+        write_fights(self.out / 'inputs/starts.parquet', self.decks)
         (self.out / 'inputs/evaluation').mkdir()
-        (self.out / 'inputs/evaluation/validation.jsonl').write_text(json.dumps(dict(fight_id='t', start={})) + '\n')
+        write_fights(self.out / 'inputs/evaluation/validation.parquet', VALIDATION)
         self.plays = []
         fakes = [(expert_iteration, 'play', self.play), (expert_iteration, 'Replay', self.replay),
                  (learner.Learner, 'fit', lambda *a, **k: (.1, .2, .1, 0., 0.)),
@@ -171,7 +179,7 @@ class ExpertIterationInvariants(unittest.TestCase):
             else:
                 self.assertEqual(sum(c['attempts'] for c in counts.values()), starts.per_iteration)
         for p in self.evaluations():
-            self.assertEqual(p['fights'], [dict(fight_id='t', start={})])
+            self.assertEqual(p['fights'], VALIDATION)
 
     def test_sift_sieve_samples_in_self_play_and_is_greedy_in_evaluation(self):
         config = CONFIG
@@ -195,8 +203,7 @@ class ExpertIterationInvariants(unittest.TestCase):
         self.assertTrue(mixes[0] > 0 and mixes[-1] == 0)
 
     def test_sets_keep_their_search_schedule_and_results_separate(self):
-        (self.out / 'inputs/evaluation/retention.jsonl').write_bytes(
-            (self.out / 'inputs/evaluation/validation.jsonl').read_bytes())
+        write_fights(self.out / 'inputs/evaluation/retention.parquet', VALIDATION)
         retention = (EVALUATION.replace('name = "validation"', 'name = "retention"')
                      .replace('sims = 0', 'sims = 12').replace('at = [0]', 'at = [2]'))
         config = CONFIG.replace('every = 0', 'every = 1') + retention
@@ -210,9 +217,9 @@ class ExpertIterationInvariants(unittest.TestCase):
                          [(0, 'validation'), (1, 'validation'), (2, 'validation'), (2, 'retention')])
 
     def test_due_sets_with_matching_search_share_one_worker_and_keep_their_own_results(self):
-        original = [dict(fight_id='test:deck:validation:0', start={})]
+        original = [dict(fight_id='test:deck:validation:0', start=START)]
         for name, fights in [('validation', original), ('retention', original * 2)]:
-            (self.out / f'inputs/evaluation/{name}.jsonl').write_text(''.join(json.dumps(f) + '\n' for f in fights))
+            write_fights(self.out / f'inputs/evaluation/{name}.parquet', fights)
         config = (CONFIG.replace('prune_replay = true', 'prune_replay = false')
                   + EVALUATION.replace('name = "validation"', 'name = "retention"'))
         worker = self.play
@@ -235,8 +242,7 @@ class ExpertIterationInvariants(unittest.TestCase):
         self.assertFalse((call['directory'] / 'samples-0.bin').exists())
 
     def test_recovery_retries_only_the_uncommitted_set(self):
-        (self.out / 'inputs/evaluation/retention.jsonl').write_bytes(
-            (self.out / 'inputs/evaluation/validation.jsonl').read_bytes())
+        write_fights(self.out / 'inputs/evaluation/retention.parquet', VALIDATION)
         config = CONFIG + EVALUATION.replace('name = "validation"', 'name = "retention"')
         publish = expert_iteration.publish_partition
 

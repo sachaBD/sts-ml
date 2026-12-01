@@ -7,6 +7,8 @@ import shutil
 import time
 import tomllib
 
+import pyarrow.parquet as pq
+
 from .reporting import baselines, deck_of, jsonl, outcomes, score, search_use
 
 
@@ -95,7 +97,7 @@ def main():
     config, status = data['config'], data['progress']
     r, model, training = config['run'], config['model'], config['training']
     print(f'{r["id"]}   {time.strftime("%H:%M:%S")}   {data["state"].upper()}')
-    decks = len(json.loads((out / 'inputs/starts.json').read_text()))
+    decks = pq.ParquetFile(out / 'inputs/starts.parquet').metadata.num_rows
     evaluation = config['evaluation']
     eval_summary = (f'{len(evaluation["sets"])} evaluation sets' if 'sets' in evaluation
                     else f'{evaluation["sims"]} evaluation sims')
