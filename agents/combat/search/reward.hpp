@@ -17,12 +17,8 @@ struct CombatReward {
     }
 
     double value(const sts::BattleContext& state, double win_probability, double expected_winning_hp) const {
-        using enum sts::MonsterEncounter;
-        // Only Act 1 and 2 bosses unconditionally advance to an act transition heal.
-        const auto encounter = state.encounter;
-        const bool heals = encounter == SLIME_BOSS || encounter == THE_GUARDIAN || encounter == HEXAGHOST ||
-                           encounter == AUTOMATON || encounter == COLLECTOR || encounter == CHAMP;
-        return win_bonus * win_probability + hp_weight * (expected_winning_hp / 100) / (heals ? boss_hp_divisor : 1);
+        const double divisor = assume_boss_heal(state.encounter) ? boss_hp_divisor : 1;
+        return win_bonus * win_probability + hp_weight * (expected_winning_hp / 100) / divisor;
     }
 
     double terminal(const sts::BattleContext& state) const {
@@ -35,6 +31,20 @@ struct CombatReward {
         if (!hp || !std::isfinite(*hp) || *hp < 0)
             throw std::invalid_argument{"HP reward requires a valid winning_hp_fraction from an outcome model; re-export it if needed"};
         return value(state, evaluation.value, *hp * state.player.maxHp);
+    }
+
+private:
+    static bool assume_boss_heal(sts::MonsterEncounter encounter) {
+        if (!sts::isBossEncounter(encounter)) return false;
+        using enum sts::MonsterEncounter;
+        switch (encounter) {
+        case THE_HEART: return false;
+        // A combat snapshot cannot tell whether this is the final Act 3 boss with all three keys.
+        case AWAKENED_ONE:
+        case TIME_EATER:
+        case DONU_AND_DECA: return false;
+        default: return true;
+        }
     }
 };
 }  // namespace stsrl::search

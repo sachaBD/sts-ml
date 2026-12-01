@@ -684,8 +684,11 @@ TEST(CombatReward, EndingHpNotMaxHpDeterminesTerminalReward) {
     state.encounter = sts::MonsterEncounter::CHAMP;
     EXPECT_DOUBLE_EQ(reward.terminal(state) - reward.win_bonus,
                      (regular - reward.win_bonus) / reward.boss_hp_divisor);
-    state.encounter = sts::MonsterEncounter::THE_HEART;
-    EXPECT_DOUBLE_EQ(reward.terminal(state), regular);
+    using enum sts::MonsterEncounter;
+    for (const auto encounter : {GREMLIN_NOB, AWAKENED_ONE, TIME_EATER, DONU_AND_DECA, THE_HEART}) {
+        state.encounter = encounter;
+        EXPECT_DOUBLE_EQ(reward.terminal(state), regular);
+    }
     state.player.curHp = state.player.maxHp = 120;
     EXPECT_GT(reward.terminal(state) - reward.win_bonus, reward.hp_weight);
     state.outcome = sts::Outcome::PLAYER_LOSS;
