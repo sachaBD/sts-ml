@@ -2,7 +2,7 @@
 import torch
 from torch import Tensor, nn
 
-from agents.combat.nn.model import CombatModel, win_probability
+from agents.combat.nn.model import CombatModel
 from agents.combat.nn.entity.encoding import CardZone, EntityRows, KIND_CAPACITY, TokenKind
 from agents.combat.nn.tokens import ID_CAPACITY, MASKED_LOGIT, ROW, WIDTH
 
@@ -37,14 +37,13 @@ class EntityModel(CombatModel):
 
     def heads(self, tokens):
         # Attend over the longest retained row rather than the padded length: identical predictions, and
-        # ~4x fewer encoder positions on real replay (pooling leaves ~16 of ~66). Export uses predict directly.
+        # ~4x fewer encoder positions on real replay (pooling leaves ~16 of ~66).
         _, keep = self._group_masks(EntityRows(tokens))
         return self._heads(tokens, int(keep.sum(dim=1).max()))
 
-    def forward(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
-        # Exported for fixed shapes: every row keeps a slot, so no shape depends on the data.
-        context, logits = self._heads(tokens, tokens.shape[1])
-        return win_probability(context, self.spec), logits
+    def inference_heads(self, tokens: Tensor) -> tuple[Tensor, Tensor]:
+        # Every row keeps a slot so exported dimensions do not depend on token content.
+        return self._heads(tokens, tokens.shape[1])
 
     def _heads(self, tokens: Tensor, capacity: int) -> tuple[Tensor, Tensor]:
         rows = EntityRows(tokens)
