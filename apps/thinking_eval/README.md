@@ -21,3 +21,6 @@ To read an archived run without decoding states, including any recorded Horizon 
 ```
 
 Add `--report-dir` to write a new report. The analyzer does not overwrite saved artifacts. Add `--eval-model` only for states collected with a matching codec and simulator build. The existing val1500 archive uses codec v5 while current `main` uses v6: its labels and grades are readable, but scoring a new model on its packed states requires the original build. Fresh collection does not require Horizon.
+
+For analysis, `apps.thinking_eval.dataset` flattens an archive into one row per position (labels, Horizon grades, and a materialized model's value/policy/ThinkingHead outputs); see its module docstring and `COLUMNS`. The val1500 archive has `features/iter003.parquet` and `features/iter004.parquet`.
+`python -m apps.thinking_eval.fit_regret NAME` fits the VOI selector's expected-regret constants (`log_regret_scale`, `regret_power` in `agents/combat/search/voi/estimation.py`) from a materialized model and prints the cross-validated feature comparison.
