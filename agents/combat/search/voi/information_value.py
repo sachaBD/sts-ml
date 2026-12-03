@@ -5,7 +5,7 @@ from math import exp, fsum, sqrt
 
 import numpy as np
 
-from .tree_estimates import EstimateConfig, TreeEstimate, root_after_eval
+from .tree_estimates import EstimateConfig, TreeEstimate, forecast_root_values
 from .tree import SearchTree, Step
 
 
@@ -50,12 +50,12 @@ def expected_root_uplift(tree: SearchTree, config: EstimateConfig, base: TreeEst
                          step: Step, results: tuple[PossibleObservation, ...]) -> float:
     stop_now = base.nodes[0].value
 
-    def stop_after(result: PossibleObservation) -> float:
-        return root_after_eval(tree, config, base, step, result.value,
-                               exact=result.exact).value
-
-    return fsum(result.probability * (stop_after(result) - stop_now)
-                for result in results if result.probability > 0)
+    outcomes = tuple(result for result in results if result.probability > 0)
+    values = {}
+    for exact in {result.exact for result in outcomes}:
+        signals = tuple(result.value for result in outcomes if result.exact == exact)
+        values[exact] = iter(forecast_root_values(tree, config, base, step, signals, exact=exact))
+    return fsum(result.probability * (next(values[result.exact]) - stop_now) for result in outcomes)
 
 
 def expected_probe_uplift(tree: SearchTree, config: EstimateConfig, base: TreeEstimate,
