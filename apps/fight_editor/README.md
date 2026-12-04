@@ -1,7 +1,8 @@
 # Fight editor
 
 Edit fight starts in a browser: the encounter, the Ironclad's HP, gold, seed, deck (add, remove, upgrade, bottle),
-relics and potions, as the fight stands before any card is drawn or relic triggers.
+relics and potions, as the fight stands before any card is drawn or relic triggers. Cards show their portrait from
+the local game install (`--game-jar`, default the Steam path under `/mnt/c`); nothing from the game is copied here.
 
 ```sh
 .venv/bin/python -m apps.fight_editor [FIGHTS.jsonl]    # http://127.0.0.1:8750/

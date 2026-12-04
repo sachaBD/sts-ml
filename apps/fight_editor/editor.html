@@ -48,15 +48,25 @@
   .chip input { width: 52px; padding: 1px 4px; font-size: 12px; }
   .x { border: none; background: none; color: var(--muted); padding: 0 5px; font-size: 15px; line-height: 1; }
   .x:hover { color: var(--bad); }
-  .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
-  .tile { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 9px; border: 1px solid var(--line);
-          border-radius: 6px; font-size: 13px; }
-  .tile .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tile.upgraded .name { color: var(--good); font-weight: 600; }
-  .tile.bottled { border-color: var(--accent); }
+  .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
+  .playing-card { --kind: var(--muted); position: relative; display: flex; flex-direction: column; border-radius: 8px;
+                  border: 2px solid var(--kind); background: var(--panel); overflow: hidden; font-size: 12px; }
+  .playing-card[data-kind=attack] { --kind: #b4442c; }
+  .playing-card[data-kind=skill] { --kind: #3f6fae; }
+  .playing-card[data-kind=power] { --kind: #c79a2a; }
+  .playing-card[data-kind=curse] { --kind: #5b3f6e; }
+  .playing-card[data-kind=status] { --kind: #6f6f6f; }
+  .playing-card .art { aspect-ratio: 500 / 380; background: var(--chip); }
+  .playing-card .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .playing-card .name { padding: 4px 6px 2px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
+                        white-space: nowrap; border-top: 2px solid var(--kind); }
+  .playing-card.upgraded .name { color: var(--good); }
+  .playing-card.bottled { box-shadow: 0 0 0 3px #e8a23a; }
+  .playing-card .controls { display: flex; gap: 4px; align-items: center; padding: 2px 4px 5px 6px; }
+  .playing-card .controls .x { margin-left: auto; }
   .toggle { padding: 0 6px; font-size: 12px; min-width: 24px; }
   .toggle.on { background: var(--good); color: #fff; border-color: var(--good); }
-  .bottle.on { background: var(--accent); border-color: var(--accent); }
+  .bottle.on { background: #e8a23a; border-color: #e8a23a; }
   .slots { display: flex; gap: 8px; flex-wrap: wrap; }
   .muted { color: var(--muted); font-size: 12px; }
   pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
@@ -96,6 +106,7 @@ function h(tag, props = {}, ...children) {
   for (const [key, value] of Object.entries(props)) {
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
     else if (key === 'class') node.className = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
     else if (value !== false && value != null) node[key] = value;
   }
   node.append(...children.flat().filter(c => c != null));
@@ -203,15 +214,18 @@ function renderFight(f) {
   const upgraded = h('input', {type: 'checkbox'});
   const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck', h('span', {}, s.deck.length)),
     h('div', {class: 'deck'}, s.deck.map((c, i) => {
-      const bottled = s.bottled.includes(i);
-      return h('div', {class: `tile${c.upgraded ? ' upgraded' : ''}${bottled ? ' bottled' : ''}`},
-        h('span', {class: 'name', title: catalog.cards[c.id]}, pretty(catalog.cards[c.id] ?? '?') + (c.upgraded ? '+' : '')),
-        h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, title: 'upgrade',
-                     onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
-        h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, title: 'bottled',
-                     onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
-        c.misc ? h('span', {class: 'muted', title: 'misc'}, c.misc) : null,
-        h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_card', {index: i})}, '×'));
+      const name = catalog.cards[c.id] ?? '?', bottled = s.bottled.includes(i);
+      return h('div', {class: `playing-card${c.upgraded ? ' upgraded' : ''}${bottled ? ' bottled' : ''}`,
+                       dataset: {kind: catalog.card_kinds[name] ?? ''}, title: name},
+        h('div', {class: 'art'}, name in catalog.card_kinds ? h('img', {src: `/art/cards/${name}.png`, alt: '', loading: 'lazy'}) : null),
+        h('div', {class: 'name'}, pretty(name) + (c.upgraded ? '+' : '')),
+        h('div', {class: 'controls'},
+          h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, title: 'upgrade',
+                       onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
+          h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, title: 'bottled',
+                       onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
+          c.misc ? h('span', {class: 'muted', title: 'misc'}, c.misc) : null,
+          h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_card', {index: i})}, '×')));
     })),
     picker('card-names', catalog.cards, 'add card…', id => edit('add_card', {id, upgraded: upgraded.checked}),
            [h('label', {style: 'display:flex;gap:4px;align-items:center'}, upgraded, 'upgraded')]));

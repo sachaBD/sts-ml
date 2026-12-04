@@ -11,9 +11,11 @@ from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
 
 from environments.combat.start_edits import ROOMS, SCALARS, problems
 
+from .card_art import CardArt
 from .document import Document
 
 PAGE = Path(__file__).with_name('editor.html')
+GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
 CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
 JS_SAFE = 2 ** 53
 FIGHT_OPS = ('add', 'duplicate', 'delete', 'rename')
@@ -35,13 +37,18 @@ def view(doc):
                 fights=[dict(row, start=for_javascript(row['start']), problems=problems(row['start'])) for row in doc.rows])
 
 
-def handler(doc):
+def handler(doc, art):
+    catalog = dict(CATALOG, card_kinds=art.kinds() if art else {})
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            card = self.path.removeprefix('/art/cards/').removesuffix('.png')
             if self.path == '/':
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
             elif self.path == '/api/catalog':
-                self.json(200, CATALOG)
+                self.json(200, catalog)
+            elif art and card in catalog['card_kinds']:
+                self.reply(200, art.png(card), 'image/png', cache='max-age=86400')
             elif self.path == '/api/document':
                 self.json(200, view(doc))
             else:
@@ -74,9 +81,10 @@ def handler(doc):
         def json(self, code, value):
             self.reply(code, json.dumps(value).encode(), 'application/json')
 
-        def reply(self, code, body, kind):
+        def reply(self, code, body, kind, cache='no-cache'):
             self.send_response(code)
             self.send_header('Content-Type', kind)
+            self.send_header('Cache-Control', cache)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -92,10 +100,14 @@ def main():
     parser.add_argument('fights', nargs='?', type=Path, help='JSONL of {fight_id, start}; a starter fight if omitted')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8750)
+    parser.add_argument('--game-jar', type=Path, default=GAME_JAR, help="the game's desktop-1.0.jar, for card art")
     args = parser.parse_args()
+    art = CardArt(args.game_jar) if args.game_jar.is_file() else None
+    if not art:
+        print(f'no card art: {args.game_jar} not found', flush=True)
     doc = Document.open(args.fights) if args.fights else Document()
     if not args.fights:
         doc.add()
-    with HTTPServer((args.host, args.port), handler(doc)) as server:
+    with HTTPServer((args.host, args.port), handler(doc, art)) as server:
         print(f'http://{args.host}:{args.port}/', flush=True)
         server.serve_forever()
