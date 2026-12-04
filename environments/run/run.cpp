@@ -314,6 +314,7 @@ void Run::advance() try {
             // A new combat may be triggered immediately by exitBattle. Yield to publish this one's targets first.
             return;
         }
+        observe_relics();
         options_ = legal(state_);
         if (options_.empty()) throw std::runtime_error("no legal options on overworld screen "
                                                         + std::to_string(static_cast<int>(state_.screenState)));
