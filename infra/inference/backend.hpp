@@ -1,5 +1,5 @@
 #pragma once
-// The model contract (ONNX): "tokens" [batch, tokens, width] -> "value" [batch] in [0, 1], "logits" [batch, tokens].
+// The model contract (ONNX): "tokens" [batch, tokens, width] -> "value" [batch], "logits" [batch, tokens].
 // Optional "outcome" [batch, bins] and "thinking" [batch, rounds] are additional readouts.
 // Rows are padded with all-zero tokens; a row's legal actions are its last `actions` tokens.
 #include <cstdint>
@@ -34,6 +34,7 @@ public:
     virtual std::string name() const = 0;
     virtual int width() const = 0;
     virtual int max_batch() const = 0;
+    virtual bool valid_value(float value) const { return value >= 0.f && value <= 1.f; }
     virtual bool accepts(const Tokens&) const = 0;
     // Runs concurrently on the Actors' threads, so must not touch shared state.
     virtual void prepare(const Tokens&, std::vector<std::uint16_t>& packed) const = 0;

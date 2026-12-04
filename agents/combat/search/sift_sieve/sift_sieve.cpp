@@ -23,19 +23,7 @@ public:
         if (result_ || answers.size() != 1 || answers[0].logits.size() != actions_.size())
             throw std::invalid_argument{"sift-sieve: needs one root prediction in legal action order"};
         const auto& logits = answers.front().logits;
-        if (!std::ranges::all_of(logits, [](float logit) { return std::isfinite(logit); }))
-            throw std::invalid_argument{"sift-sieve: nonfinite policy logit"};
-        const auto best = std::ranges::max_element(logits);
-        std::vector<double> weights;
-        weights.reserve(logits.size());
-        for (float logit : logits) weights.push_back(std::exp(double(logit) - *best));
-        const auto selected = choice_ == RootChoice::sample
-            ? std::discrete_distribution<std::size_t>(weights.begin(), weights.end())(random_)
-            : std::size_t(best - logits.begin());
-        const double sum = std::accumulate(weights.begin(), weights.end(), 0.);
-        std::vector<float> policy;
-        policy.reserve(weights.size());
-        for (double weight : weights) policy.push_back(float(weight / sum));
+        auto [selected, policy] = choose_policy(logits, choice_, random_);
         result_.emplace(Result{actions_[selected], actions_, std::move(policy), answers.front().value});
     }
 
@@ -53,6 +41,24 @@ private:
     std::optional<Result> result_;
 };
 }  // namespace
+
+PolicyChoice choose_policy(std::span<const float> logits, RootChoice choice, std::mt19937_64& random) {
+    if (logits.empty()) throw std::invalid_argument{"policy has no legal actions"};
+    if (!std::ranges::all_of(logits, [](float logit) { return std::isfinite(logit); }))
+        throw std::invalid_argument{"nonfinite policy logit"};
+    const auto best = std::ranges::max_element(logits);
+    std::vector<double> weights;
+    weights.reserve(logits.size());
+    for (float logit : logits) weights.push_back(std::exp(double(logit) - *best));
+    const auto selected = choice == RootChoice::sample
+        ? std::discrete_distribution<std::size_t>(weights.begin(), weights.end())(random)
+        : std::size_t(best - logits.begin());
+    const double sum = std::accumulate(weights.begin(), weights.end(), 0.);
+    std::vector<float> policy;
+    policy.reserve(weights.size());
+    for (double weight : weights) policy.push_back(float(weight / sum));
+    return {selected, std::move(policy)};
+}
 
 SearchFactory sift_sieve(RootChoice choice) {
     return [choice](const sts::BattleContext& state, int, std::mt19937_64& random) {

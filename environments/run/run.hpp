@@ -16,6 +16,7 @@ struct Options {
     std::vector<float> state;
     std::vector<std::array<float, 6>> actions;
     int preferred;
+    std::vector<std::array<float, 6>> deck;
 };
 
 struct CombatEnd {
@@ -29,7 +30,7 @@ public:
     explicit Run(const nlohmann::json& position);
     void restore(std::span<const std::uint32_t> prefix);
     void step(std::size_t choice);
-    Options options(bool route_prior = false) const;
+    Options options(bool route_prior = false, bool deck_tokens = false) const;
     infra::Tokens combat_tokens(nn::Encoding encoding) const;
     std::optional<CombatEnd> take_combat_end();
     const sts::GameContext& state() const { return state_; }

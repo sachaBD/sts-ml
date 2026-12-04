@@ -13,5 +13,7 @@ struct Network {
 };
 
 enum class Backends { all, cpu };
+std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models, int width,
+                                                         Backends mode = Backends::all);
 Network load_network(const std::filesystem::path& models, Backends = Backends::all);
 }  // namespace stsrl::nn

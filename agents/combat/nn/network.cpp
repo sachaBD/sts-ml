@@ -14,30 +14,45 @@ const toml::array& array(toml::node_view<const toml::node> node, const std::stri
     if (const auto* value = node.as_array()) return *value;
     throw std::invalid_argument{"network.toml: missing or mistyped " + what};
 }
-}  // namespace
-
-Network load_network(const std::filesystem::path& models, Backends backends) {
+toml::table read_manifest(const std::filesystem::path& models) {
     const auto path = models / "network.toml";
     if (!std::filesystem::exists(path)) throw std::invalid_argument{"no network.toml in " + models.string()};
-    const toml::table parsed = toml::parse_file(path.string());
-    const toml::node_view<const toml::node> manifest{parsed};
-    Network network{encoding_from_name(required<std::string>(manifest["encoding"], "encoding")), {}};
+    return toml::parse_file(path.string());
+}
+
+std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models,
+                                                         const toml::table& manifest,
+                                                         int width, Backends backends) {
+    std::vector<std::unique_ptr<infra::Backend>> network;
     const auto& deployments = array(manifest["deployments"], "deployments");
-    if (deployments.empty()) throw std::invalid_argument{"network.toml has no deployments"};
+    if (deployments.empty() && backends == Backends::all) throw std::invalid_argument{"network.toml has no deployments"};
     for (const auto& deployment : deployments) {
         const toml::node_view<const toml::node> d{deployment};
         std::vector<std::filesystem::path> files;
         for (const auto& file : array(d["files"], "deployment files"))
             files.push_back(models / required<std::string>(toml::node_view<const toml::node>{file}, "deployment file"));
         const auto lanes = required<int>(d["lanes"], "deployment lanes");
-        if (backends == Backends::all) network.backends.push_back(infra::gpu_backend(files, lanes));
+        if (backends == Backends::all) network.push_back(infra::gpu_backend(files, lanes));
     }
     const auto cpu = manifest["cpu"];
-    network.backends.push_back(infra::cpu_backend(models / required<std::string>(cpu["file"], "cpu file"),
+    network.push_back(infra::cpu_backend(models / required<std::string>(cpu["file"], "cpu file"),
                                                   required<int>(cpu["lanes"], "cpu lanes"),
                                                   required<int>(cpu["batch"], "cpu batch")));
-    for (const auto& backend : network.backends)
+    for (const auto& backend : network)
         if (backend->width() != width) throw std::invalid_argument{backend->name() + " model token width does not match the encoder"};
     return network;
+}
+
+}  // namespace
+
+std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models,
+                                                         int width, Backends backends) {
+    return load_backends(models, read_manifest(models), width, backends);
+}
+
+Network load_network(const std::filesystem::path& models, Backends backends) {
+    const auto manifest = read_manifest(models);
+    const auto encoding = encoding_from_name(required<std::string>(manifest["encoding"], "encoding"));
+    return {encoding, load_backends(models, manifest, width, backends)};
 }
 }  // namespace stsrl::nn
