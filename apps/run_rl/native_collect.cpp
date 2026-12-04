@@ -161,6 +161,8 @@ public:
 
     void finish() override {
         const auto& state = run_.state();
+        const char* outcome = run_.capped() ? "capped" : run_.died() ? "death"
+            : run_.won() ? "heart_win" : "act3_clear";
         Json result{{"index", index_}, {"seed", state.seed}, {"start_floor", start_floor_},
                     {"floor", state.floorNum}, {"start_act", start_act_}, {"act", state.act},
                     {"cleared_act", run_.cleared_act()}, {"hp", state.curHp}, {"heart_win", run_.won()},
@@ -168,7 +170,14 @@ public:
                     {"search_macro_inferences", search_macro_inferences_},
                     {"search_combat_inferences", search_combat_inferences_}, {"discount", settings_.discount},
                     {"capped", run_.capped()}, {"fights", fights_}, {"randomized", randomized_}};
+        result["outcome"] = outcome;
         if (settings_.record_strategy) {
+            Json floor_ends = Json::array();
+            for (const auto& [floor, hp] : run_.floor_ends())
+                floor_ends.push_back({{"floor", floor}, {"hp", hp}});
+            const auto clear_floor = run_.act3_clear_floor();
+            result["act3_clear_floor"] = clear_floor ? Json(*clear_floor) : Json(nullptr);
+            result["floor_ends"] = std::move(floor_ends);
             result["strategy"] = std::move(strategy_);
             result["prefix"] = run_.prefix();
         }

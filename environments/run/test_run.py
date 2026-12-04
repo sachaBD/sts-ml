@@ -58,10 +58,13 @@ class RunTests(unittest.TestCase):
         self.assertTrue(run.ended)
         self.assertFalse(run.capped)
         self.assertGreater(run.floor, 0)
+        self.assertEqual([floor for floor, _ in run.floor_ends], list(range(run.floor + 1)))
+        self.assertEqual(run.floor_ends[-1], (run.floor, 0))
 
         copy = native().Run(run.seed)
         copy.restore(run.prefix)
         self.assertEqual(copy.prefix, run.prefix)
+        self.assertEqual(copy.floor_ends, run.floor_ends)
         self.assertEqual((copy.act, copy.floor, copy.hp, copy.ended, copy.won),
                          (run.act, run.floor, run.hp, run.ended, run.won))
 

@@ -26,6 +26,11 @@ struct CombatEnd {
     std::vector<player::Targets> targets;
 };
 
+struct FloorEnd {
+    int floor;
+    int hp;
+};
+
 class Run {
 public:
     explicit Run(std::uint64_t seed);
@@ -43,6 +48,9 @@ public:
     bool combat() const { return fight_.has_value(); }
     bool ended() const;
     bool won() const;
+    bool died() const { return state_.outcome == sts::GameOutcome::PLAYER_LOSS; }
+    const std::vector<FloorEnd>& floor_ends() const { return floor_ends_; }
+    std::optional<int> act3_clear_floor() const { return act3_clear_floor_; }
     bool capped() const { return capped_; }
     int cleared_act() const { return cleared_act_; }
     std::size_t choices() const;
@@ -50,6 +58,8 @@ public:
 private:
     void advance();
     void observe_relics();
+    void execute_macro(GameAction action);
+    void record_floor_transition(int old_floor, int boundary_hp);
 
     sts::GameContext state_;
     std::optional<player::Fight> fight_;
@@ -59,6 +69,8 @@ private:
     std::optional<CombatEnd> combat_end_;
     std::vector<std::uint32_t> prefix_;
     std::bitset<std::size(sts::relicEnumNames)> revealed_relics_;
+    std::vector<FloorEnd> floor_ends_;
+    std::optional<int> act3_clear_floor_;
     int cleared_act_ = 0;
     int macro_steps_ = 0;
     bool capped_ = false;

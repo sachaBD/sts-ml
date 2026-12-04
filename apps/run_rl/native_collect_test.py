@@ -67,9 +67,19 @@ class NativeCollectorTest(unittest.TestCase):
                 self.assertGreater(row['fights'], 0)
                 self.assertTrue(row['strategy'][0]['deck'])
                 self.assertTrue(all(0 <= step['action'] < len(step['actions']) for step in row['strategy']))
+                floors = [(end['floor'], end['hp']) for end in row['floor_ends']]
+                self.assertEqual([floor for floor, _ in floors], sorted({floor for floor, _ in floors}))
+                self.assertTrue(all(row['start_floor'] <= floor <= row['floor'] and hp >= 0
+                                    for floor, hp in floors))
+                if not row['capped']:
+                    self.assertEqual(floors[-1][0], row['floor'])
+                if row['outcome'] == 'death':
+                    self.assertEqual(floors[-1], (row['floor'], 0))
                 replay = native().Run(row['seed'])
                 replay.restore(row['prefix'])
                 self.assertTrue(replay.ended)
+                self.assertEqual(replay.floor_ends, floors)
+                self.assertEqual(replay.act3_clear_floor, row['act3_clear_floor'])
                 self.assertEqual((replay.act, replay.floor, replay.hp, replay.won, replay.capped),
                                  (row['act'], row['floor'], row['hp'], row['heart_win'], row['capped']))
 

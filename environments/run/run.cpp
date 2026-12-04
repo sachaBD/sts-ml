@@ -267,13 +267,24 @@ void Run::step(std::size_t choice) try {
     } else {
         const auto action = options_[choice];
         prefix_.push_back(action.bits);
-        execute(state_, action);
-        ++macro_steps_;
+        execute_macro(action);
     }
     advance();
 } catch (const std::length_error& error) {
     if (!deck_capacity_exceeded(error)) throw;
     capped_ = true;
+}
+
+void Run::record_floor_transition(int old_floor, int boundary_hp) {
+    if (old_floor != state_.floorNum) floor_ends_.push_back({old_floor, boundary_hp});
+    if (ended() && !capped_) floor_ends_.push_back({state_.floorNum, died() ? 0 : state_.curHp});
+}
+
+void Run::execute_macro(GameAction action) {
+    const int floor = state_.floorNum, hp = state_.curHp;
+    execute(state_, action);
+    ++macro_steps_;
+    record_floor_transition(floor, hp);
 }
 
 void Run::advance() try {
@@ -296,10 +307,10 @@ void Run::advance() try {
                 return;
             }
             auto& end = fight_->state();
-            if (end.outcome == sts::Outcome::PLAYER_VICTORY && !end.escapedCombat
+            const bool cleared = end.outcome == sts::Outcome::PLAYER_VICTORY && !end.escapedCombat
                 && state_.curRoom == sts::Room::BOSS && state_.act <= 3
-                && (state_.act != 3 || state_.ascension < 20 || end.encounter != state_.boss))
-                cleared_act_ = state_.act;
+                && (state_.act != 3 || state_.ascension < 20 || end.encounter != state_.boss);
+            if (cleared) cleared_act_ = state_.act;
             const auto reward = end.escapedCombat ? 0. : combat_reward.terminal(end) / combat_reward.win_bonus;
             combat_end_ = CombatEnd{reward, {}};
             for (const auto& row : decisions_) {
@@ -309,7 +320,13 @@ void Run::advance() try {
             }
             decisions_.clear();
             if (end.outcome == sts::Outcome::UNDECIDED) capped_ = true;
-            else end.exitBattle(state_);
+            else {
+                const int floor = state_.floorNum, act = state_.act;
+                end.exitBattle(state_);
+                if (cleared && act == 3) act3_clear_floor_ = floor;
+                // An inline boss handoff also applies next-room effects (including the Act 4 heal).
+                record_floor_transition(floor, end.player.curHp);
+            }
             fight_.reset();
             // A new combat may be triggered immediately by exitBattle. Yield to publish this one's targets first.
             return;
@@ -319,9 +336,8 @@ void Run::advance() try {
         if (options_.empty()) throw std::runtime_error("no legal options on overworld screen "
                                                         + std::to_string(static_cast<int>(state_.screenState)));
         if (options_.size() > 1) return;
-        execute(state_, options_.front());
+        execute_macro(options_.front());
         options_.clear();
-        ++macro_steps_;
     }
 } catch (const std::length_error& error) {
     if (!deck_capacity_exceeded(error)) throw;
