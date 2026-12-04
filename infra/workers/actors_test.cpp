@@ -38,8 +38,8 @@ class FakeEpisode final : public Episode {
     void on_owner() const { require(std::this_thread::get_id() == owner_, "episode used off its Actor thread"); }
     float number(int request) const { return float(step_ * wave_ + request); }
 public:
-    FakeEpisode(Log& log, int id, int steps, int wave)
-        : log_{log}, id_{id}, wave_{wave}, left_{steps}, requests_(wave, Tokens{std::vector<float>(2 * token_width), 2, 1}) {
+    FakeEpisode(Log& log, int id, int steps, int wave, int width = token_width)
+        : log_{log}, id_{id}, wave_{wave}, left_{steps}, requests_(wave, Tokens{std::vector<float>(2 * width), 2, 1}) {
         for (auto& tokens : requests_) tokens.data[0] = float(id + 1) / 1000;
         const int alive = ++log_.alive;
         for (int seen = log_.most_alive; seen < alive && !log_.most_alive.compare_exchange_weak(seen, alive);) {}
@@ -96,10 +96,11 @@ public:
     using Evaluate = std::function<std::vector<Prediction>(std::span<const Input>)>;
     using Prepare = std::function<void(const Tokens&, std::vector<std::uint16_t>&)>;
     explicit FakeBackend(Evaluate evaluate = echo, Prepare prepare = {}, int lanes = 1,
-                         std::function<bool(const Tokens&)> accepts = {}, int batch = 7)
-        : evaluate_{std::move(evaluate)}, prepare_{std::move(prepare)}, lanes_{lanes}, accepts_{std::move(accepts)}, batch_{batch} {}
+                         std::function<bool(const Tokens&)> accepts = {}, int batch = 7, int width = token_width)
+        : evaluate_{std::move(evaluate)}, prepare_{std::move(prepare)}, lanes_{lanes},
+          accepts_{std::move(accepts)}, batch_{batch}, width_{width} {}
     std::string name() const override { return "fake"; }
-    int width() const override { return token_width; }
+    int width() const override { return width_; }
     int max_batch() const override { return batch_; }
     bool accepts(const Tokens& t) const override { return !accepts_ || accepts_(t); }
     int lanes() const override { return lanes_; }
@@ -110,7 +111,7 @@ private:
     Prepare prepare_;
     int lanes_;
     std::function<bool(const Tokens&)> accepts_;
-    int batch_;
+    int batch_, width_;
 };
 
 ActorConfig small(int slots = 3) {
@@ -165,6 +166,26 @@ TEST(Actors, LanesEvaluateConcurrentlyUpToTheirCount) {
         EXPECT_EQ(log.finished, 100);
         EXPECT_EQ(most, lanes) << "lanes must overlap, and never exceed the backend's count";
     }
+}
+
+TEST(Actors, RoutesDifferentTokenWidthsToSeparateBatches) {
+    Log log;
+    const auto checked_echo = [](int width) {
+        return [width](std::span<const Input> inputs) {
+            for (const auto& input : inputs)
+                require(input.tokens->data.size() == std::size_t(input.tokens->count * width), "wrong token width");
+            return echo(inputs);
+        };
+    };
+    constexpr int wider = token_width + 1;
+    FakeBackend normal{checked_echo(token_width)}, wide{checked_echo(wider), {}, 1, {}, 7, wider};
+    run_actors(small(), [&]() -> std::unique_ptr<Episode> {
+        const int id = log.started++;
+        if (id >= 20) return nullptr;
+        return std::make_unique<FakeEpisode>(log, id, 3, 1, id % 2 ? wider : token_width);
+    }, {&normal, &wide});
+    EXPECT_EQ(log.finished, 20);
+    EXPECT_EQ(log.evaluated, 60);
 }
 
 TEST(Actors, RepliesFindTheirRequestByIndex) {

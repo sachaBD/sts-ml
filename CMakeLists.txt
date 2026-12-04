@@ -147,3 +147,5 @@ add_subdirectory(apps/voi_combat)
 add_subdirectory(apps/thinking_eval)
 
 add_subdirectory(environments/run)
+
+add_subdirectory(apps/run_rl)

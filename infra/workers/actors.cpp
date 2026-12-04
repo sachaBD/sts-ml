@@ -71,20 +71,23 @@ public:
     explicit InferencePool(const std::vector<Backend*>& backends) {
         if (backends.empty() || !backends.front()) throw std::invalid_argument{"invalid actor configuration"};
         for (auto* backend : backends) {
-            if (!backend || backend->lanes() < 1 || backend->max_batch() < 1 || backend->width() != backends.front()->width())
+            if (!backend || backend->lanes() < 1 || backend->max_batch() < 1 || backend->width() < 1)
                 throw std::invalid_argument{"invalid actor configuration"};
             queues_.push_back(std::make_unique<Queue>(*backend, int(queues_.size())));
             for (int i = 0; i < backend->lanes(); ++i) lanes_.push_back(queues_.back().get());
         }
     }
 
-    int width() const { return queues_.front()->backend.width(); }
     const auto& lanes() const { return lanes_; }
     const auto& queues() const { return queues_; }
 
     void submit(Request request, std::vector<std::uint16_t>& packed) {
         const auto accepting = std::find_if(queues_.begin(), queues_.end(),
-            [&](const auto& queue) { return queue->backend.accepts(*request.input.tokens); });
+            [&](const auto& queue) {
+                const auto& tokens = *request.input.tokens;
+                return tokens.data.size() == std::size_t(tokens.count) * queue->backend.width() &&
+                       queue->backend.accepts(tokens);
+            });
         if (accepting == queues_.end())
             throw std::runtime_error{"no backend accepts " + std::to_string(request.input.tokens->count) + " tokens from episode " + *request.label};
         auto& queue = **accepting;
@@ -202,10 +205,8 @@ class Actor {
             refill(i);
             return;
         }
-        const int width = shared_.inference.width();
         for (const auto& tokens : requests)
-            if (tokens.count <= 0 || tokens.actions <= 0 || tokens.actions > tokens.count ||
-                tokens.data.size() != std::size_t(tokens.count) * width)
+            if (tokens.count <= 0 || tokens.actions <= 0 || tokens.actions > tokens.count)
                 throw std::runtime_error{"invalid tokens from episode " + slot.label};
         slot.phase = Phase::waiting;
         slot.submitted = Clock::now();
@@ -268,9 +269,9 @@ class InferenceServer {
         return batch;
     }
 
-    static void validate(const Request& item, const Prediction& p) {
+    void validate(const Request& item, const Prediction& p) const {
         const auto& tokens = *item.input.tokens;
-        bool finite = std::isfinite(p.value) && p.value >= 0 && p.value <= 1;
+        bool finite = std::isfinite(p.value) && queue_.backend.valid_value(p.value);
         for (float x : p.logits) finite = finite && std::isfinite(x);
         if (finite && p.logits.size() == std::size_t(tokens.actions)) return;
         std::ostringstream message;

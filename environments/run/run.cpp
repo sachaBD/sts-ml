@@ -333,9 +333,19 @@ std::optional<CombatEnd> Run::take_combat_end() {
     return finished;
 }
 
-Options Run::options(bool route_prior) const {
+Options Run::options(bool route_prior, bool deck_tokens) const {
     if (ended() || fight_ || options_.empty()) throw std::logic_error("no strategic choice available");
-    Options out{state_features(state_), {}, preference(state_, options_, route_prior)};
+    Options out{state_features(state_), {}, preference(state_, options_, route_prior), {}};
+    if (deck_tokens) {
+        const auto& deck = state_.deck;
+        out.deck.reserve(deck.cards.size());
+        for (int i = 0; i < std::ssize(deck.cards); ++i) {
+            const auto& card = deck.cards[i];
+            const bool bottled = std::ranges::find(deck.bottleIdxs, i) != deck.bottleIdxs.end();
+            out.deck.push_back({0.f, 1.f + static_cast<float>(card.id), card.getUpgraded() / 4.f,
+                                card.misc / 50.f, bottled ? 1.f : 0.f, 0.f});
+        }
+    }
     for (const auto action : options_) out.actions.push_back(action_features(state_, action));
     return out;
 }
