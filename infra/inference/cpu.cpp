@@ -1,32 +1,82 @@
-// Dynamic ONNX Runtime sessions on the CPU or CUDA: any batch and token count, one intra-op thread per lane.
+// Dynamic ONNX Runtime sessions: CPU EP, or TensorRT dynamic profiles (+ CUDA EP) with lazy shrinking CUDA EP fallback outside the profile.
 #include "infra/inference/backend.hpp"
+#include "infra/inference/tensorrt.hpp"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace stsrl::infra {
 namespace {
 // B*T*T attention cells per call: one unusually long row must not pad a whole batch to its length.
 constexpr std::size_t attention_cells = 2048 * 64 * 64;
 
+void append_cuda(Ort::SessionOptions& options) {
+    const auto& api = Ort::GetApi();
+    OrtCUDAProviderOptionsV2* cuda = nullptr;
+    Ort::ThrowOnError(api.CreateCUDAProviderOptions(&cuda));
+    const std::array<const char*, 2> keys{"cudnn_conv_algo_search", "arena_extend_strategy"};
+    const std::array<const char*, 2> values{"HEURISTIC", "kSameAsRequested"};
+    try {
+        Ort::ThrowOnError(api.UpdateCUDAProviderOptions(cuda, keys.data(), values.data(), keys.size()));
+        options.AppendExecutionProvider_CUDA_V2(*cuda);
+    } catch (...) { api.ReleaseCUDAProviderOptions(cuda); throw; }
+    api.ReleaseCUDAProviderOptions(cuda);
+}
+
+void append_tensorrt_and_cuda(Ort::SessionOptions& options, const std::filesystem::path& onnx,
+                              int batch, int width, int min_tokens, int max_tokens) {
+    const auto cache = (onnx.parent_path() / "tensorrt").string(), timing = detail::timing_cache();
+    std::filesystem::create_directories(cache);
+    const int opt_batch = std::min(batch, 256);
+    const int opt_tokens = std::clamp(80, min_tokens, max_tokens);
+    const auto profile = [width](int b, int t) {
+        return "tokens:" + std::to_string(b) + "x" + std::to_string(t) + "x" + std::to_string(width);
+    };
+    const auto min_shape = profile(1, min_tokens);
+    const auto opt_shape = profile(opt_batch, opt_tokens);
+    const auto max_shape = profile(batch, max_tokens);
+
+    const auto& api = Ort::GetApi();
+    OrtTensorRTProviderOptionsV2* trt = nullptr;
+    Ort::ThrowOnError(api.CreateTensorRTProviderOptions(&trt));
+    const std::array<const char*, 9> trt_keys{
+        "trt_fp16_enable", "trt_engine_cache_enable", "trt_engine_cache_path",
+        "trt_timing_cache_enable", "trt_timing_cache_path", "trt_builder_optimization_level",
+        "trt_profile_min_shapes", "trt_profile_opt_shapes", "trt_profile_max_shapes"};
+    const std::array<const char*, 9> trt_values{
+        "1", "1", cache.c_str(), "1", timing.c_str(), "3",
+        min_shape.c_str(), opt_shape.c_str(), max_shape.c_str()};
+    try {
+        Ort::ThrowOnError(api.UpdateTensorRTProviderOptions(trt, trt_keys.data(), trt_values.data(), trt_keys.size()));
+        options.AppendExecutionProvider_TensorRT_V2(*trt);
+    } catch (...) { api.ReleaseTensorRTProviderOptions(trt); throw; }
+    api.ReleaseTensorRTProviderOptions(trt);
+
+    append_cuda(options);
+}
+
 class DynamicBackend final : public Backend {
 public:
-    DynamicBackend(const std::filesystem::path& onnx, int lanes, int batch, bool cuda)
-        : lanes_{lanes}, batch_{batch}, cuda_{cuda} {
+    DynamicBackend(const std::filesystem::path& onnx, int lanes, int batch, bool cuda,
+                   int profile_width = 0, int min_tokens = 2, int max_tokens = 256)
+        : onnx_{onnx}, lanes_{lanes}, batch_{batch}, cuda_{cuda}, min_tokens_{min_tokens}, max_tokens_{max_tokens} {
         if (lanes < 1 || batch < 1) throw std::invalid_argument{"dynamic backend: positive lanes and batch required"};
+        if (cuda_ && (profile_width < 1 || min_tokens < 1 || min_tokens > max_tokens))
+            throw std::invalid_argument{"dynamic backend: invalid CUDA profile bounds"};
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
         if (cuda_) {
-            OrtCUDAProviderOptions provider;
-            provider.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
-            options.AppendExecutionProvider_CUDA(provider);
+            options.DisableMemPattern();
+            append_tensorrt_and_cuda(options, onnx_, batch_, profile_width, min_tokens_, max_tokens_);
         }
-        session_ = Ort::Session{env_, onnx.c_str(), options};
+        session_ = Ort::Session{env_, onnx_.c_str(), options};
         const auto type = session_.GetInputTypeInfo(0);
         const auto shape = type.GetTensorTypeAndShapeInfo().GetShape();
         if (shape.size() != 3 || shape[2] <= 0) throw std::invalid_argument{"dynamic backend: input must be [batch, tokens, width]"};
@@ -54,10 +104,15 @@ public:
         for (std::size_t at = 0; at < order.size();) {
             std::vector<const Tokens*> chunk;
             const int shortest = inputs[order[at]].tokens->count;
+            const bool in_profile = !cuda_ || (shortest >= min_tokens_ && shortest <= max_tokens_);
             const int bucket = shortest <= 48 ? 48 : shortest <= 96 ? 96 : shortest <= 128 ? 128 : shortest;
             for (std::size_t i = at; i < order.size(); ++i) {
-                const std::size_t n = inputs[order[i]].tokens->count;
-                if (!chunk.empty() && ((cuda_ && n > std::size_t(bucket)) || (chunk.size() + 1) * n * n > attention_cells))
+                const int count = inputs[order[i]].tokens->count;
+                const std::size_t n = std::size_t(count);
+                const bool row_in_profile = !cuda_ || (count >= min_tokens_ && count <= max_tokens_);
+                if (!chunk.empty() && (row_in_profile != in_profile
+                    || (cuda_ && (chunk.size() >= std::size_t(batch_) || count > bucket))
+                    || (chunk.size() + 1) * n * n > attention_cells))
                     break;
                 chunk.push_back(inputs[order[i]].tokens);
             }
@@ -69,6 +124,20 @@ public:
     }
 
 private:
+    Ort::Session& cuda_fallback() {
+        std::lock_guard lock{fallback_mutex_};
+        if (!fallback_) {
+            Ort::SessionOptions options;
+            options.SetIntraOpNumThreads(1);
+            options.SetInterOpNumThreads(1);
+            options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+            options.DisableMemPattern();
+            append_cuda(options);
+            fallback_ = Ort::Session{env_, onnx_.c_str(), options};
+        }
+        return fallback_;
+    }
+
     std::size_t add_output(const char* name) {
         outputs_.push_back(name);
         return outputs_.size() - 1;
@@ -105,7 +174,11 @@ private:
         const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         auto tensor = Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), shape.data(), shape.size());
         constexpr std::array<const char*, 1> inputs{"tokens"};
-        auto result = session_.Run(Ort::RunOptions{nullptr}, inputs.data(), &tensor, 1, outputs_.data(), outputs_.size());
+        const bool use_fallback = cuda_ && (longest < min_tokens_ || longest > max_tokens_);
+        auto& session = use_fallback ? cuda_fallback() : session_;
+        Ort::RunOptions run_options;
+        if (use_fallback) run_options.AddConfigEntry("memory.enable_memory_arena_shrinkage", "gpu:0");
+        auto result = session.Run(run_options, inputs.data(), &tensor, 1, outputs_.data(), outputs_.size());
         const float* value = result[0].GetTensorData<float>();
         const float* logits = result[1].GetTensorData<float>();
         const auto thinking = readout(result, thinking_, rows.size());
@@ -120,10 +193,14 @@ private:
         return out;
     }
 
+    const std::filesystem::path onnx_;
     Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "infra-cpu"};
     Ort::Session session_{nullptr};  // Run is safe to call concurrently, so lanes share it
+    std::mutex fallback_mutex_;
+    Ort::Session fallback_{nullptr};  // lazily initialized shrinking CUDA session for rare out-of-profile token lengths
     const int lanes_, batch_;
     const bool cuda_;
+    const int min_tokens_, max_tokens_;
     int width_ = 0;
     std::vector<const char*> outputs_{"value", "logits"};
     std::optional<std::size_t> thinking_, outcome_;
@@ -134,7 +211,8 @@ std::unique_ptr<Backend> cpu_backend(const std::filesystem::path& onnx, int lane
     return std::make_unique<DynamicBackend>(onnx, lanes, batch, false);
 }
 
-std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch) {
-    return std::make_unique<DynamicBackend>(onnx, lanes, batch, true);
+std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch,
+                                      int width, int min_tokens, int max_tokens) {
+    return std::make_unique<DynamicBackend>(onnx, lanes, batch, true, width, min_tokens, max_tokens);
 }
 }  // namespace stsrl::infra

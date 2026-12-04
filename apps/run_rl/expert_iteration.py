@@ -13,6 +13,7 @@ import torch
 
 from agents.combat.nn.model import ModelSpec, build_model
 from agents.combat.nn.pytorch_to_onnx import CPU_MODEL, MANIFEST, DeploymentReadout
+from agents.combat.player.play import gpu_environment
 from agents.overworld.outcome import OutcomeHeads
 from agents.overworld.policy import RunPolicy, imitation_loss
 from infra.workers.telemetry import read as read_telemetry
@@ -43,7 +44,8 @@ def export_dynamic(directory, model, readout, outputs, lanes, inference):
                       dynamo=True, optimize=False, input_names=['tokens'], output_names=outputs,
                       dynamic_shapes={'tokens': {0: torch.export.Dim('batch'), 1: torch.export.Dim('tokens')}})
     manifest = dict(encoding=model.encoding, deployments=[],
-                    cpu=dict(file=CPU_MODEL, lanes=lanes, batch=BATCH[inference]))
+                    cpu=dict(file=CPU_MODEL, lanes=lanes, batch=BATCH[inference],
+                             min_tokens=getattr(model, 'state_tokens', 1) + 1))
     (directory / MANIFEST).write_text(tomli_w.dumps(manifest))
 
 
@@ -83,8 +85,9 @@ def collect(args, directory, combat, macro, settings, seeds, rng, success_weight
             commands.append('--' + name.replace('_', '-'))
     jobs = ''.join(json.dumps(dict(seed=seed, search_seed=rng.getrandbits(64))) + '\n' for seed in seeds)
     data = directory / 'trajectories.jsonl'
+    env = gpu_environment() if args.inference == 'cuda' else None
     with data.open('w') as out, (directory / 'worker.log').open('w') as log:
-        subprocess.run(commands, input=jobs, text=True, stdout=out, stderr=log, check=True)
+        subprocess.run(commands, input=jobs, text=True, stdout=out, stderr=log, check=True, env=env)
     with data.open() as lines:
         return sorted(map(json.loads, lines), key=lambda result: result['index'])
 

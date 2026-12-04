@@ -13,6 +13,7 @@ import torch
 
 from agents.combat.nn.layout import LAYOUT
 from agents.combat.nn.model import ModelSpec, build_model
+from agents.combat.player.play import gpu_environment
 from agents.overworld.policy import RunPolicy
 from apps.run_rl import expert_iteration
 from environments.run import native
@@ -67,7 +68,7 @@ class ExpertIterationPlayoutCapTest(unittest.TestCase):
 
             captured = {}
 
-            def fake_run(commands, *, input, text, stdout, stderr, check):
+            def fake_run(commands, *, input, text, stdout, stderr, check, env=None):
                 captured['commands'] = commands
                 jobs = [json.loads(line) for line in input.splitlines()]
                 for index, job in enumerate(jobs):
@@ -137,7 +138,7 @@ class CudaCollectionTest(unittest.TestCase):
                 [str(BINARY), '--cuda', '--combat', str(root / 'combat'), '--macro', str(root / 'macro'),
                  '--parallel', '4', '--record-strategy', '--search-budget', '2', '--search-noise', '1',
                  '--telemetry', str(root / 'telemetry.jsonl')],
-                input=jobs, text=True, capture_output=True, timeout=60)
+                input=jobs, text=True, capture_output=True, timeout=120, env=gpu_environment())
             self.assertEqual(result.returncode, 0, result.stderr)
             rows = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual(sorted(row['seed'] for row in rows), [17, 27, 37, 47])
@@ -145,6 +146,27 @@ class CudaCollectionTest(unittest.TestCase):
             fill = batch_fill(root / 'telemetry.jsonl')
             self.assertEqual(set(fill), {'cuda', 'macro/cuda'})
             self.assertTrue(all(0 < value <= 1 for value in fill.values()))
+
+    def test_cuda_out_of_profile_tokens_fall_back(self):
+        torch.manual_seed(0)
+        macro = RunPolicy(len(native().Run(17).options()[0]), hidden=16, layers=1, heads=2, feed_forward=32).cuda()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_model(root / 'combat', LAYOUT.width, 'inventory_v1', .5, 0)
+            export_dynamic(root / 'macro', macro, MacroReadout(macro.eval(), mixed_precision=True),
+                           ['value', 'logits'], 2, 'cuda')
+            # Force a tight max_tokens profile so real macro observations exceed it and exercise the fallback session.
+            manifest = (root / 'macro' / 'network.toml').read_text()
+            (root / 'macro' / 'network.toml').write_text(manifest + 'max_tokens = 50\n')
+            jobs = json.dumps(dict(seed=17, search_seed=18)) + '\n'
+            result = subprocess.run(
+                [str(BINARY), '--cuda', '--combat', str(root / 'combat'), '--macro', str(root / 'macro'),
+                 '--parallel', '1', '--deck-tokens', '--search-budget', '2',
+                 '--telemetry', str(root / 'telemetry.jsonl')],
+                input=jobs, text=True, capture_output=True, timeout=120, env=gpu_environment())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual([row['seed'] for row in rows], [17])
 
 
 if __name__ == '__main__':

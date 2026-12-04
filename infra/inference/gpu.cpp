@@ -1,5 +1,6 @@
 // TensorRT through ONNX Runtime; independent streams overlap inference with host batch preparation.
 #include "infra/inference/backend.hpp"
+#include "infra/inference/tensorrt.hpp"
 #include <cuda_fp16.h>
 #include <immintrin.h>
 #include <cuda_runtime.h>
@@ -34,17 +35,6 @@ void to_fp16(std::span<const float> source, std::uint16_t* destination) {
 
 void check(cudaError_t e) { if (e != cudaSuccess) throw std::runtime_error{std::string{"CUDA: "} + cudaGetErrorString(e)}; }
 
-// Tactic timings depend on the GPU, not the model: one cache for every model makes rebuilding the
-// engine for each new model much cheaper. Engines themselves are cached next to their model.
-std::string timing_cache() {
-    const char* xdg = std::getenv("XDG_CACHE_HOME");
-    const char* home = std::getenv("HOME");
-    const auto root = xdg && *xdg ? std::filesystem::path{xdg} : std::filesystem::path{home ? home : "."} / ".cache";
-    const auto path = root / "stsrl" / "tensorrt-timing";
-    std::filesystem::create_directories(path);
-    return path.string();
-}
-
 // One fixed-shape model: a TensorRT engine with one captured graph, bound permanently to its lane's buffers.
 struct Engine {
     Ort::Session session{nullptr};
@@ -52,7 +42,7 @@ struct Engine {
     int batch = 0, tokens = 0, width = 0, outcome_bins = 0;
 
     Engine(Ort::Env& env, const std::filesystem::path& path, cudaStream_t stream) {
-        const auto cache = (path.parent_path() / "tensorrt").string(), timing = timing_cache();
+        const auto cache = (path.parent_path() / "tensorrt").string(), timing = detail::timing_cache();
         std::filesystem::create_directories(cache);
         const auto& api = Ort::GetApi();
         OrtTensorRTProviderOptionsV2* trt = nullptr;

@@ -46,6 +46,7 @@ public:
 std::unique_ptr<Backend> gpu_backend(const std::vector<std::filesystem::path>& fixed, int lanes);
 // onnx: the dynamic-shape fp32 model.
 std::unique_ptr<Backend> cpu_backend(const std::filesystem::path& onnx, int lanes, int batch);
-// onnx: the dynamic-shape model on ONNX Runtime CUDA sessions; CUDA batches group rows by token length.
-std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch);
+// onnx: dynamic-shape model on TensorRT dynamic profiles (+ CUDA EP), falling back to a shrinking CUDA EP outside [min_tokens, max_tokens].
+std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch,
+                                      int width, int min_tokens = 2, int max_tokens = 256);
 }  // namespace stsrl::infra
