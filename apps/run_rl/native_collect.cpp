@@ -305,7 +305,9 @@ int main(int argc, char** argv) try {
     app.add_option("--telemetry", telemetry_path)->required();
     app.add_option("--parallel", parallel)->check(CLI::PositiveNumber);
     app.add_option("--actors", actors)->check(CLI::PositiveNumber);
-    app.add_flag("--cpu", cpu);
+    auto* cpu_flag = app.add_flag("--cpu", cpu);
+    bool cuda = false;
+    app.add_flag("--cuda", cuda, "dynamic FP16 exports on ONNX Runtime CUDA sessions")->excludes(cpu_flag);
     app.add_flag("--heuristic", heuristic);
     app.add_flag("--sample-macro", sample_macro);
     app.add_flag("--route-prior", route_prior);
@@ -349,7 +351,7 @@ int main(int argc, char** argv) try {
                 throw std::invalid_argument("macro search needs fresh Neow starts with observed history");
             jobs.push_back(std::move(job));
         }
-    const auto mode = cpu ? nn::Backends::cpu : nn::Backends::all;
+    const auto mode = cpu ? nn::Backends::cpu : cuda ? nn::Backends::cuda : nn::Backends::all;
     auto combat_net = nn::load_network(combat, mode);
     std::vector<infra::Backend*> backends;
     for (auto& backend : combat_net.backends) backends.push_back(backend.get());

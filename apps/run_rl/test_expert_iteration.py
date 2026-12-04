@@ -2,16 +2,24 @@ import contextlib
 from dataclasses import asdict
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import torch
 
+from agents.combat.nn.layout import LAYOUT
 from agents.combat.nn.model import ModelSpec, build_model
 from agents.overworld.policy import RunPolicy
 from apps.run_rl import expert_iteration
+from environments.run import native
+from .expert_iteration import MacroReadout, batch_fill, export_dynamic
+from .native_collect_test import write_model
+
+BINARY = Path(__file__).resolve().parents[2] / 'build' / os.environ.get('STSRL_BUILD_DIR', 'main') / 'apps/run_rl/run_play'
 
 
 class ExpertIterationPlayoutCapTest(unittest.TestCase):
@@ -91,7 +99,7 @@ class ExpertIterationPlayoutCapTest(unittest.TestCase):
             buf = io.StringIO()
             with patch.object(expert_iteration, 'RunPolicy', lambda w, **kw: RunPolicy(
                     w, hidden=16, layers=1, heads=2, feed_forward=32, **kw)), \
-                 patch.object(expert_iteration, 'export_cpu'), \
+                 patch.object(expert_iteration, 'export_dynamic'), \
                  patch.object(expert_iteration.subprocess, 'run', side_effect=fake_run), \
                  contextlib.redirect_stdout(buf):
                 expert_iteration.train(args)
@@ -112,6 +120,31 @@ class ExpertIterationPlayoutCapTest(unittest.TestCase):
                 self.assertTrue(torch.equal(trained['combat']['net'][key], tensor))
             self.assertTrue(any(not torch.equal(trained['strategic'][k], v)
                                 for k, v in policy.state_dict().items()))
+
+
+@unittest.skipUnless(torch.cuda.is_available() and BINARY.is_file(), 'needs CUDA and run_play')
+class CudaCollectionTest(unittest.TestCase):
+    def test_fp16_macro_export_plays_searched_runs_in_cuda_batches(self):
+        torch.manual_seed(0)
+        macro = RunPolicy(len(native().Run(17).options()[0]), hidden=16, layers=1, heads=2, feed_forward=32).cuda()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_model(root / 'combat', LAYOUT.width, 'inventory_v1', .5, 0)
+            export_dynamic(root / 'macro', macro, MacroReadout(macro.eval(), mixed_precision=True),
+                           ['value', 'logits'], 2, 'cuda')
+            jobs = ''.join(json.dumps(dict(seed=seed, search_seed=seed + 1)) + '\n' for seed in (17, 27, 37, 47))
+            result = subprocess.run(
+                [str(BINARY), '--cuda', '--combat', str(root / 'combat'), '--macro', str(root / 'macro'),
+                 '--parallel', '4', '--record-strategy', '--search-budget', '2', '--search-noise', '1',
+                 '--telemetry', str(root / 'telemetry.jsonl')],
+                input=jobs, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(sorted(row['seed'] for row in rows), [17, 27, 37, 47])
+            self.assertGreater(sum(row['search_macro_inferences'] for row in rows), 0)
+            fill = batch_fill(root / 'telemetry.jsonl')
+            self.assertEqual(set(fill), {'cuda', 'macro/cuda'})
+            self.assertTrue(all(0 < value <= 1 for value in fill.values()))
 
 
 if __name__ == '__main__':

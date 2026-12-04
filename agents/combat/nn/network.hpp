@@ -12,7 +12,7 @@ struct Network {
     std::vector<std::unique_ptr<infra::Backend>> backends;  // in the order requests try them
 };
 
-enum class Backends { all, cpu };
+enum class Backends { all, cpu, cuda };  // cuda: the dynamic model on CUDA, no fixed deployments
 std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models, int width,
                                                          Backends mode = Backends::all);
 Network load_network(const std::filesystem::path& models, Backends = Backends::all);

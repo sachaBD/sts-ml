@@ -1,4 +1,4 @@
-// ONNX Runtime on the CPU: any batch and token count, one intra-op thread per lane.
+// Dynamic ONNX Runtime sessions on the CPU or CUDA: any batch and token count, one intra-op thread per lane.
 #include "infra/inference/backend.hpp"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -12,18 +12,24 @@ namespace {
 // B*T*T attention cells per call: one unusually long row must not pad a whole batch to its length.
 constexpr std::size_t attention_cells = 2048 * 64 * 64;
 
-class CpuBackend final : public Backend {
+class DynamicBackend final : public Backend {
 public:
-    CpuBackend(const std::filesystem::path& onnx, int lanes, int batch) : lanes_{lanes}, batch_{batch} {
-        if (lanes < 1 || batch < 1) throw std::invalid_argument{"cpu backend: positive lanes and batch required"};
+    DynamicBackend(const std::filesystem::path& onnx, int lanes, int batch, bool cuda)
+        : lanes_{lanes}, batch_{batch}, cuda_{cuda} {
+        if (lanes < 1 || batch < 1) throw std::invalid_argument{"dynamic backend: positive lanes and batch required"};
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        if (cuda_) {
+            OrtCUDAProviderOptions provider;
+            provider.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
+            options.AppendExecutionProvider_CUDA(provider);
+        }
         session_ = Ort::Session{env_, onnx.c_str(), options};
         const auto type = session_.GetInputTypeInfo(0);
         const auto shape = type.GetTensorTypeAndShapeInfo().GetShape();
-        if (shape.size() != 3 || shape[2] <= 0) throw std::invalid_argument{"cpu backend: input must be [batch, tokens, width]"};
+        if (shape.size() != 3 || shape[2] <= 0) throw std::invalid_argument{"dynamic backend: input must be [batch, tokens, width]"};
         width_ = int(shape[2]);
         for (std::size_t i = 0; i < session_.GetOutputCount(); ++i) {
             const std::string name{session_.GetOutputNameAllocated(i, Ort::AllocatorWithDefaultOptions{}).get()};
@@ -32,7 +38,7 @@ public:
         }
     }
 
-    std::string name() const override { return "cpu"; }
+    std::string name() const override { return cuda_ ? "cuda" : "cpu"; }
     int width() const override { return width_; }
     int max_batch() const override { return batch_; }
     int lanes() const override { return lanes_; }
@@ -40,16 +46,19 @@ public:
     void prepare(const Tokens&, std::vector<std::uint16_t>& packed) const override { packed.clear(); }
 
     std::vector<Prediction> evaluate(std::span<const Input> inputs) override {
-        // Shortest first, then chunk so no chunk exceeds the attention budget.
+        // Shortest first, then chunk so no chunk exceeds the attention budget; CUDA chunks also share a token bucket.
         std::vector<std::size_t> order(inputs.size());
         std::iota(order.begin(), order.end(), 0);
         std::sort(order.begin(), order.end(), [&](auto a, auto b) { return inputs[a].tokens->count < inputs[b].tokens->count; });
         std::vector<Prediction> out(inputs.size());
         for (std::size_t at = 0; at < order.size();) {
             std::vector<const Tokens*> chunk;
+            const int shortest = inputs[order[at]].tokens->count;
+            const int bucket = shortest <= 48 ? 48 : shortest <= 96 ? 96 : shortest <= 128 ? 128 : shortest;
             for (std::size_t i = at; i < order.size(); ++i) {
                 const std::size_t n = inputs[order[i]].tokens->count;
-                if (!chunk.empty() && (chunk.size() + 1) * n * n > attention_cells) break;
+                if (!chunk.empty() && ((cuda_ && n > std::size_t(bucket)) || (chunk.size() + 1) * n * n > attention_cells))
+                    break;
                 chunk.push_back(inputs[order[i]].tokens);
             }
             auto predictions = run(chunk);
@@ -114,6 +123,7 @@ private:
     Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "infra-cpu"};
     Ort::Session session_{nullptr};  // Run is safe to call concurrently, so lanes share it
     const int lanes_, batch_;
+    const bool cuda_;
     int width_ = 0;
     std::vector<const char*> outputs_{"value", "logits"};
     std::optional<std::size_t> thinking_, outcome_;
@@ -121,6 +131,10 @@ private:
 }  // namespace
 
 std::unique_ptr<Backend> cpu_backend(const std::filesystem::path& onnx, int lanes, int batch) {
-    return std::make_unique<CpuBackend>(onnx, lanes, batch);
+    return std::make_unique<DynamicBackend>(onnx, lanes, batch, false);
+}
+
+std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch) {
+    return std::make_unique<DynamicBackend>(onnx, lanes, batch, true);
 }
 }  // namespace stsrl::infra
