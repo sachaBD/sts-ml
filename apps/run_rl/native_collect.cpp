@@ -89,8 +89,8 @@ struct Objective {
 struct Settings {
     nn::Encoding encoding;
     bool heuristic, sample_macro, route_prior, deck_tokens, record_strategy;
-    int budget, candidates;
-    double noise, value_scale, discount;
+    int budget, fast_budget, candidates;
+    double full_share, noise, value_scale, discount;
     Objective objective;
 };
 
@@ -132,8 +132,15 @@ public:
             while (run_.take_combat_end()) ++fights_;
             const bool terminal = settings_.objective.terminal(run_);
             if (!terminal && run_.combat()) return combat_request(run_, Request::real_combat);
-            if (settings_.record_strategy && !strategy_.empty())
-                strategy_.back()["reward"] = settings_.objective.score(run_) - root_score_;
+            if (has_macro_step_) {
+                const double reward = settings_.objective.score(run_) - root_score_;
+                step_rewards_.push_back(reward);
+                if (record_last_reward_) {
+                    strategy_.back()["reward"] = reward;
+                    record_last_reward_ = false;
+                }
+                has_macro_step_ = false;
+            }
             if (terminal) return {};
             auto options = run_.options(settings_.route_prior, settings_.deck_tokens);
             if (!settings_.heuristic) {
@@ -158,9 +165,14 @@ public:
         }
         case Request::root:
             if (settings_.budget) {
+                full_search_ = settings_.full_share >= 1.
+                    || std::bernoulli_distribution{settings_.full_share}(search_random_);
+                ++searches_;
+                full_searches_ += full_search_;
                 root_value_ = prediction.value;
-                search_.emplace(prediction.logits, prediction.value, settings_.budget, settings_.candidates,
-                                settings_.value_scale, settings_.noise, search_random_);
+                search_.emplace(prediction.logits, prediction.value,
+                                full_search_ ? settings_.budget : settings_.fast_budget, settings_.candidates,
+                                settings_.value_scale, full_search_ ? settings_.noise : 0., search_random_);
             } else {
                 const auto choice = settings_.sample_macro ? search::RootChoice::sample : search::RootChoice::argmax;
                 auto [action, probabilities] = search::choose_policy(prediction.logits, choice, random_);
@@ -182,7 +194,8 @@ public:
                     {"cleared_act", run_.cleared_act()}, {"hp", state.curHp}, {"heart_win", run_.won()},
                     {"macro_inferences", macro_inferences_}, {"combat_inferences", combat_inferences_},
                     {"search_macro_inferences", search_macro_inferences_},
-                    {"search_combat_inferences", search_combat_inferences_}, {"discount", settings_.discount},
+                    {"search_combat_inferences", search_combat_inferences_}, {"searches", searches_},
+                    {"full_searches", full_searches_}, {"discount", settings_.discount},
                     {"capped", run_.capped()}, {"fights", fights_}, {"randomized", randomized_}};
         result["outcome"] = outcome;
         if (settings_.record_strategy) {
@@ -192,6 +205,13 @@ public:
             const auto clear_floor = run_.act3_clear_floor();
             result["act3_clear_floor"] = clear_floor ? Json(*clear_floor) : Json(nullptr);
             result["floor_ends"] = std::move(floor_ends);
+            // Discount over every real macro step so full-search targets still predict the run return.
+            std::vector<double> returns(step_rewards_.size());
+            double value = 0.;
+            for (std::size_t i = step_rewards_.size(); i-- > 0;)
+                returns[i] = value = step_rewards_[i] + settings_.discount * value;
+            for (std::size_t i = 0; i < strategy_.size(); ++i)
+                strategy_[i]["return"] = returns[recorded_steps_[i]];
             result["strategy"] = std::move(strategy_);
             result["prefix"] = run_.prefix();
         }
@@ -231,13 +251,19 @@ private:
     template<class Policy>
     void apply(std::size_t action, const Policy& policy, double value) {
         if (settings_.record_strategy) {
-            Json row{{"state", std::move(observation_.state)}, {"actions", std::move(observation_.actions)},
-                     {"deck", std::move(observation_.deck)}, {"preferred", observation_.preferred},
-                     {"action", action}, {"value", value},
-                     {"floor", run_.state().floorNum}, {"cleared_act", run_.cleared_act()}};
-            if (search_) row["search_policy"] = policy;
-            else row["log_prob"] = std::log(policy[action]);
-            strategy_.push_back(std::move(row));
+            has_macro_step_ = true;
+            if (!search_ || full_search_) {
+                Json row{{"step", step_rewards_.size()},
+                         {"state", std::move(observation_.state)}, {"actions", std::move(observation_.actions)},
+                         {"deck", std::move(observation_.deck)}, {"preferred", observation_.preferred},
+                         {"action", action}, {"value", value},
+                         {"floor", run_.state().floorNum}, {"cleared_act", run_.cleared_act()}};
+                if (search_) row["search_policy"] = policy;
+                else row["log_prob"] = std::log(policy[action]);
+                recorded_steps_.push_back(step_rewards_.size());
+                strategy_.push_back(std::move(row));
+                record_last_reward_ = true;
+            }
         }
         run_.step_macro(run_.macro_action(action));
     }
@@ -253,11 +279,15 @@ private:
     std::optional<run::Run> simulation_;
     std::size_t simulated_action_ = 0;
     double root_score_ = 0, root_value_ = 0;
+    bool full_search_ = false, has_macro_step_ = false, record_last_reward_ = false;
     int macro_inferences_ = 0, combat_inferences_ = 0;
     int search_macro_inferences_ = 0, search_combat_inferences_ = 0;
+    int searches_ = 0, full_searches_ = 0;
     int start_floor_, start_act_, fights_ = 0;
     infra::Tokens request_;
     run::Options observation_;
+    std::vector<double> step_rewards_;
+    std::vector<std::size_t> recorded_steps_;
     Json strategy_ = Json::array();
 };
 }
@@ -267,8 +297,8 @@ int main(int argc, char** argv) try {
     std::filesystem::path combat, macro, telemetry_path;
     bool cpu = false, heuristic = false, sample_macro = false, route_prior = false;
     bool deck_tokens = false, record_strategy = false;
-    int parallel = 128, actors = 8, budget = 0, candidates = 8;
-    double noise = 0, value_scale = 1, discount = .99;
+    int parallel = 128, actors = 8, budget = 0, fast_budget = 0, candidates = 8;
+    double full_share = 1., noise = 0, value_scale = 1, discount = .99;
     Objective objective;
     app.add_option("--combat", combat)->required();
     app.add_option("--macro", macro);
@@ -282,6 +312,8 @@ int main(int argc, char** argv) try {
     app.add_flag("--deck-tokens", deck_tokens);
     app.add_flag("--record-strategy", record_strategy);
     app.add_option("--search-budget", budget)->check(CLI::NonNegativeNumber);
+    auto* fast_budget_opt = app.add_option("--search-fast-budget", fast_budget)->check(CLI::NonNegativeNumber);
+    auto* full_share_opt = app.add_option("--search-full-share", full_share)->check(CLI::Range(0., 1.));
     app.add_option("--search-candidates", candidates)->check(CLI::PositiveNumber);
     app.add_option("--search-noise", noise)->check(CLI::NonNegativeNumber);
     app.add_option("--search-value-scale", value_scale)->check(CLI::PositiveNumber);
@@ -301,6 +333,13 @@ int main(int argc, char** argv) try {
     if (objective.uses_outcome() && !budget)
         throw std::invalid_argument("--outcome-success-weight requires --search-budget");
     if (noise && !budget) throw std::invalid_argument("--search-noise requires --search-budget");
+    const bool has_fast = fast_budget_opt->count() > 0, has_share = full_share_opt->count() > 0;
+    if (has_fast != has_share)
+        throw std::invalid_argument("--search-fast-budget and --search-full-share must be set together");
+    if (has_fast && !budget)
+        throw std::invalid_argument("--search-fast-budget and --search-full-share require --search-budget");
+    if (!has_fast) fast_budget = budget;
+    if (fast_budget > budget) throw std::invalid_argument("--search-fast-budget cannot exceed --search-budget");
     if (flat) objective.clear = {0., .1, .3, 1.};
     std::vector<Json> jobs;
     for (std::string line; std::getline(std::cin, line);)
@@ -322,7 +361,7 @@ int main(int argc, char** argv) try {
     }
 
     const Settings settings{combat_net.encoding, heuristic, sample_macro, route_prior, deck_tokens, record_strategy,
-                            budget, candidates, noise, value_scale, discount, objective};
+                            budget, fast_budget, candidates, full_share, noise, value_scale, discount, objective};
     std::mutex output;
     std::atomic_size_t next = 0;
     infra::ActorConfig workers;
