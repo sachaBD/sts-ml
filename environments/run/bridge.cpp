@@ -44,11 +44,5 @@ PYBIND11_MODULE(_run_env, m) {
         .def_property_readonly("ended", &Run::ended)
         .def_property_readonly("won", &Run::won)
         .def_property_readonly("capped", &Run::capped)
-        .def_property_readonly("act3_clear_floor", &Run::act3_clear_floor)
-        .def_property_readonly("floor_ends", [](const Run& run) {
-            py::list rows;
-            for (const auto& [floor, hp] : run.floor_ends()) rows.append(py::make_tuple(floor, hp));
-            return rows;
-        })
         .def_property_readonly("choices", &Run::choices);
 }
