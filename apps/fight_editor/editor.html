@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fight editor</title>
+<style>
+  :root { --bg: #f6f5f2; --panel: #fff; --ink: #1f1f1d; --muted: #77756f; --line: #e2dfd8; --accent: #b4442c;
+          --good: #2d7a4f; --bad: #b3261e; --chip: #f0eee9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; }
+  header .path { flex: 1; min-width: 200px; }
+  #status { color: var(--muted); font-size: 12px; min-width: 120px; text-align: right; }
+  #status.error { color: var(--bad); }
+  main { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 51px); }
+  nav { border-right: 1px solid var(--line); background: var(--panel); padding: 10px; overflow-y: auto; }
+  nav .tools { display: flex; gap: 6px; margin-bottom: 8px; }
+  nav ol { list-style: none; margin: 0; padding: 0; }
+  nav li { padding: 6px 8px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis;
+           white-space: nowrap; font-size: 12px; }
+  nav li:hover { background: var(--chip); }
+  nav li.selected { background: var(--ink); color: #fff; }
+  nav li .enc { display: block; font-size: 11px; opacity: .7; }
+  nav li.invalid::before { content: '● '; color: var(--bad); }
+  section.fight { padding: 16px 20px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+                  align-content: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px;
+             display: flex; justify-content: space-between; }
+  .problems { background: #fbeceb; border-color: #f0c4c0; color: var(--bad); }
+  .problems ul { margin: 0; padding-left: 18px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 12px; }
+  label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); }
+  input, select, button { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
+                          background: #fff; color: var(--ink); }
+  input[type=number] { width: 100%; }
+  button { cursor: pointer; background: var(--chip); }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 10px; }
+  .row input[list] { flex: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 9px; border-radius: 14px;
+          background: var(--chip); font-size: 13px; }
+  .chip input { width: 52px; padding: 1px 4px; font-size: 12px; }
+  .x { border: none; background: none; color: var(--muted); padding: 0 5px; font-size: 15px; line-height: 1; }
+  .x:hover { color: var(--bad); }
+  .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+  .tile { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 9px; border: 1px solid var(--line);
+          border-radius: 6px; font-size: 13px; }
+  .tile .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile.upgraded .name { color: var(--good); font-weight: 600; }
+  .tile.bottled { border-color: var(--accent); }
+  .toggle { padding: 0 6px; font-size: 12px; min-width: 24px; }
+  .toggle.on { background: var(--good); color: #fff; border-color: var(--good); }
+  .bottle.on { background: var(--accent); border-color: var(--accent); }
+  .slots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 12px; }
+  pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .empty { padding: 40px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fight editor</h1>
+  <input class="path" id="path" placeholder="fights .jsonl path (relative to the repo root)">
+  <button id="open">Open</button>
+  <button id="new">New file</button>
+  <button class="primary" id="save">Save</button>
+  <span id="status"></span>
+</header>
+<main>
+  <nav>
+    <div class="tools">
+      <button id="add">+ Fight</button><button id="duplicate">Duplicate</button><button id="delete">Delete</button>
+    </div>
+    <ol id="fights"></ol>
+  </nav>
+  <section class="fight" id="fight"></section>
+</main>
+<datalist id="card-names"></datalist>
+<datalist id="relic-names"></datalist>
+<script>
+'use strict';
+let catalog, doc, selected = 0;
+
+const pretty = name => name.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+const $ = id => document.getElementById(id);
+
+// Builds DOM nodes; text is never parsed as HTML.
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key === 'class') node.className = value;
+    else if (value !== false && value != null) node[key] = value;
+  }
+  node.append(...children.flat().filter(c => c != null));
+  return node;
+}
+
+function status(text, error = false) {
+  $('status').textContent = text;
+  $('status').className = error ? 'error' : '';
+}
+
+async function call(url, body) {
+  const response = await fetch(url, body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)});
+  const value = await response.json();
+  if (!response.ok) throw Object.assign(new Error(value.error), {code: response.status});
+  return value;
+}
+
+async function update(url, body) {
+  try {
+    doc = await call(url, body);
+    selected = Math.min(selected, Math.max(0, doc.fights.length - 1));
+    render();
+    return true;
+  } catch (e) {
+    status(e.message, true);
+    return false;
+  }
+}
+
+const edit = (op, args) => update('/api/edit', {fight: selected, op, args});
+const fights = (op, args = {}) => update('/api/fights', {op, args});
+
+function select(names, value, onchange, skipFirst = false) {
+  return h('select', {onchange},
+    names.map((name, i) => (skipFirst && i === 0) ? null : h('option', {value: i, selected: i === value}, pretty(name))));
+}
+
+function number(label, value, onchange) {
+  return h('label', {}, label, h('input', {type: 'number', value, onchange: e => onchange(+e.target.value)}));
+}
+
+// A name typed into a datalist input, as its catalog index.
+function picker(listId, names, placeholder, onpick, extra = []) {
+  const input = h('input', {placeholder});
+  input.setAttribute('list', listId);
+  const pick = () => {
+    const index = names.findIndex(n => pretty(n) === input.value || n === input.value);
+    if (index < 0) return status(`unknown: ${input.value}`, true);
+    onpick(index);
+    input.value = '';
+    input.focus();
+  };
+  input.addEventListener('keydown', e => e.key === 'Enter' && pick());
+  return h('div', {class: 'row'}, input, ...extra, h('button', {onclick: pick}, 'Add'));
+}
+
+function renderList() {
+  $('fights').replaceChildren(...doc.fights.map((f, i) => h('li', {
+    class: [i === selected ? 'selected' : '', f.problems.length ? 'invalid' : ''].join(' '),
+    title: f.fight_id, onclick: () => { selected = i; render(); },
+  }, f.fight_id, h('span', {class: 'enc'}, `${pretty(catalog.encounters[f.start.encounter] ?? '?')} · floor ${f.start.floor}`))));
+}
+
+function renderFight(f) {
+  const s = f.start;
+  const problems = f.problems.length ? h('div', {class: 'card wide problems'},
+    h('h2', {}, 'Cannot save'), h('ul', {}, f.problems.map(p => h('li', {}, p)))) : null;
+
+  const fight = h('div', {class: 'card'}, h('h2', {}, 'Fight'),
+    h('div', {class: 'fields'},
+      h('label', {}, 'fight_id', h('input', {value: f.fight_id, onchange: e => fights('rename', {fight: selected, fight_id: e.target.value})})),
+      h('label', {}, 'encounter', select(catalog.encounters, s.encounter, e => edit('set_field', {field: 'encounter', value: +e.target.value}), true)),
+      number('act', s.act, v => edit('set_field', {field: 'act', value: v})),
+      number('floor', s.floor, v => edit('set_field', {field: 'floor', value: v})),
+      number('ascension', s.ascension, v => edit('set_field', {field: 'ascension', value: v})),
+      h('label', {}, 'room', select(catalog.rooms, s.cur_room, e => edit('set_field', {field: 'cur_room', value: +e.target.value}))),
+      h('label', {}, 'last room', select(catalog.rooms, s.last_room, e => edit('set_field', {field: 'last_room', value: +e.target.value}))),
+      number('burning elite buff (-1 none)', s.burning_elite_buff, v => edit('set_field', {field: 'burning_elite_buff', value: v}))));
+
+  const seed = h('input', {value: s.seed});
+  const player = h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
+    h('div', {class: 'fields'},
+      number('hp', s.hp, v => edit('set_field', {field: 'hp', value: v})),
+      number('max hp', s.max_hp, v => edit('set_field', {field: 'max_hp', value: v})),
+      number('gold', s.gold, v => edit('set_field', {field: 'gold', value: v}))),
+    h('div', {class: 'row'}, h('span', {class: 'muted'}, 'seed'), seed,
+      h('button', {onclick: () => edit('reseed', {seed: seed.value})}, 'Set'),
+      h('button', {onclick: () => edit('reseed', {seed: String(Math.floor(Math.random() * 2 ** 53))})}, 'Random')));
+
+  const relics = h('div', {class: 'card'}, h('h2', {}, 'Relics', h('span', {}, s.relics.length)),
+    h('div', {class: 'chips'}, s.relics.map((r, i) => h('span', {class: 'chip', title: 'data: relic counter'},
+      pretty(catalog.relics[r.id] ?? '?'),
+      h('input', {type: 'number', value: r.data, onchange: e => edit('set_relic_data', {index: i, data: +e.target.value})}),
+      h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_relic', {index: i})}, '×')))),
+    picker('relic-names', catalog.relics, 'add relic…', id => edit('add_relic', {id})));
+
+  const potions = h('div', {class: 'card'}, h('h2', {}, 'Potions'),
+    h('div', {class: 'slots'}, s.potions.map((p, i) =>
+      select(catalog.potions, p, e => edit('set_potion', {slot: i, id: +e.target.value}), true))),
+    h('div', {class: 'row'}, h('span', {class: 'muted'}, 'slots'),
+      h('input', {type: 'number', min: 0, max: 5, value: s.potion_capacity, style: 'width:60px',
+                  onchange: e => edit('set_potion_capacity', {capacity: +e.target.value})})));
+
+  const upgraded = h('input', {type: 'checkbox'});
+  const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck', h('span', {}, s.deck.length)),
+    h('div', {class: 'deck'}, s.deck.map((c, i) => {
+      const bottled = s.bottled.includes(i);
+      return h('div', {class: `tile${c.upgraded ? ' upgraded' : ''}${bottled ? ' bottled' : ''}`},
+        h('span', {class: 'name', title: catalog.cards[c.id]}, pretty(catalog.cards[c.id] ?? '?') + (c.upgraded ? '+' : '')),
+        h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, title: 'upgrade',
+                     onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
+        h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, title: 'bottled',
+                     onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
+        c.misc ? h('span', {class: 'muted', title: 'misc'}, c.misc) : null,
+        h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_card', {index: i})}, '×'));
+    })),
+    picker('card-names', catalog.cards, 'add card…', id => edit('add_card', {id, upgraded: upgraded.checked}),
+           [h('label', {style: 'display:flex;gap:4px;align-items:center'}, upgraded, 'upgraded')]));
+
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'start JSON'),
+    h('pre', {}, JSON.stringify(s, null, 1)));
+
+  return [problems, fight, player, relics, potions, deck, raw];
+}
+
+function render() {
+  if (!$('path').matches(':focus')) $('path').value = doc.path;
+  status(doc.dirty ? 'unsaved changes' : (doc.path ? 'saved' : ''));
+  renderList();
+  const f = doc.fights[selected];
+  $('fight').replaceChildren(...(f ? renderFight(f) : [h('div', {class: 'empty'}, 'No fights in this file.')]));
+}
+
+async function save() {
+  const path = $('path').value.trim();
+  if (!path) return status('enter a path to save to', true);
+  try {
+    doc = await call('/api/save', {path});
+  } catch (e) {
+    if (e.code !== 409) return status(e.message, true);
+    if (!confirm(`${path} exists. Replace it?`)) return;
+    if (!await update('/api/save', {path, overwrite: true})) return;
+  }
+  render();
+}
+
+const guard = () => !doc.dirty || confirm('Discard unsaved changes?');
+$('open').onclick = () => guard() && update('/api/open', {path: $('path').value.trim()}).then(ok => ok && (selected = 0, render()));
+$('new').onclick = () => guard() && update('/api/new', {}).then(() => (selected = 0, render()));
+$('save').onclick = save;
+$('add').onclick = () => fights('add').then(() => (selected = doc.fights.length - 1, render()));
+$('duplicate').onclick = () => fights('duplicate', {fight: selected}).then(() => (selected += 1, render()));
+$('delete').onclick = () => doc.fights.length && confirm('Delete this fight?') && fights('delete', {fight: selected});
+window.addEventListener('beforeunload', e => doc?.dirty && e.preventDefault());
+
+(async () => {
+  catalog = await call('/api/catalog');
+  $('card-names').replaceChildren(...catalog.cards.slice(1).map(n => h('option', {value: pretty(n)})));
+  $('relic-names').replaceChildren(...catalog.relics.map(n => h('option', {value: pretty(n)})));
+  doc = await call('/api/document');
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+"""Fight start editor.  .venv/bin/python -m apps.fight_editor [FIGHTS.jsonl] [--port 8750]
+
+The server holds the open document; the page only renders it and sends edits, so 64-bit seeds never pass
+through JavaScript numbers on their way back to disk."""
+import argparse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+
+from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
+
+from environments.combat.start_edits import ROOMS, SCALARS, problems
+
+from .document import Document
+
+PAGE = Path(__file__).with_name('editor.html')
+CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
+JS_SAFE = 2 ** 53
+FIGHT_OPS = ('add', 'duplicate', 'delete', 'rename')
+
+
+def for_javascript(value):
+    """value with integers JavaScript cannot hold exactly as strings."""
+    if isinstance(value, dict):
+        return {k: for_javascript(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [for_javascript(v) for v in value]
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= JS_SAFE:
+        return str(value)
+    return value
+
+
+def view(doc):
+    return dict(path=str(doc.path or ''), dirty=doc.dirty,
+                fights=[dict(row, start=for_javascript(row['start']), problems=problems(row['start'])) for row in doc.rows])
+
+
+def handler(doc):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/':
+                self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
+            elif self.path == '/api/catalog':
+                self.json(200, CATALOG)
+            elif self.path == '/api/document':
+                self.json(200, view(doc))
+            else:
+                self.json(404, dict(error='not found'))
+
+        def do_POST(self):
+            nonlocal doc
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or '{}')
+            try:
+                match self.path:
+                    case '/api/open':
+                        doc = Document.open(body['path'])
+                    case '/api/new':
+                        doc = Document()
+                        doc.add()
+                    case '/api/save':
+                        doc.save(body['path'], body.get('overwrite', False))
+                    case '/api/edit':
+                        doc.edit(body['fight'], body['op'], **body.get('args', {}))
+                    case '/api/fights' if body['op'] in FIGHT_OPS:
+                        getattr(doc, body['op'])(**body.get('args', {}))
+                    case _:
+                        return self.json(404, dict(error='not found'))
+            except FileExistsError as e:
+                return self.json(409, dict(error=f'exists: {e}'))
+            except (KeyError, IndexError, TypeError, ValueError, OSError) as e:
+                return self.json(400, dict(error=f'{type(e).__name__}: {e}'))
+            self.json(200, view(doc))
+
+        def json(self, code, value):
+            self.reply(code, json.dumps(value).encode(), 'application/json')
+
+        def reply(self, code, body, kind):
+            self.send_response(code)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('fights', nargs='?', type=Path, help='JSONL of {fight_id, start}; a starter fight if omitted')
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=8750)
+    args = parser.parse_args()
+    doc = Document.open(args.fights) if args.fights else Document()
+    if not args.fights:
+        doc.add()
+    with HTTPServer((args.host, args.port), handler(doc)) as server:
+        print(f'http://{args.host}:{args.port}/', flush=True)
+        server.serve_forever()

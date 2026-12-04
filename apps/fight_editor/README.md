@@ -1,0 +1,15 @@
+# Fight editor
+
+Edit fight starts in a browser: the encounter, the Ironclad's HP, gold, seed, deck (add, remove, upgrade, bottle),
+relics and potions, as the fight stands before any card is drawn or relic triggers.
+
+```sh
+.venv/bin/python -m apps.fight_editor [FIGHTS.jsonl]    # http://127.0.0.1:8750/
+```
+
+It opens and saves the fights files the rest of the repo reads: JSONL rows of `{fight_id, start}`, with `start`
+as `environments/combat/fight_start.hpp` builds it. Save writes every row, keeps fields it does not edit, refuses to
+replace a file unless confirmed, and refuses starts the simulator could not build.
+
+Edits live in `environments/combat/start_edits.py`; a new kind of edit is one function there and one control in
+`editor.html`. The server holds the open file, so seeds are never rounded by JavaScript.
