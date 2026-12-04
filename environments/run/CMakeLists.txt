@@ -1,6 +1,6 @@
 # The same native combat decision and token code also serves the full-run environment.
 set_target_properties(player_decision PROPERTIES POSITION_INDEPENDENT_CODE ON)
-add_library(run_environment STATIC run.cpp megacrit.cpp)
+add_library(run_environment STATIC run.cpp megacrit.cpp continuation.cpp)
 set_target_properties(run_environment PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(run_environment PUBLIC player_decision)
 target_compile_options(run_environment PRIVATE -Wall -Wextra -Wpedantic)

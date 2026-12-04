@@ -8,3 +8,15 @@ printf '%s\n' '{"seed":17}' '{"seed":27}' |
 ```
 
 The combat export is a model directory with a `network.toml` manifest. Combat always uses greedy action selection. Pass a macro export directory with `--macro` to use its policy in place of the heuristic. Use `--deck-tokens` with a macro export trained with deck tokens. `--sample-macro` samples macro actions with the job's `policy_seed`. `--record-strategy` includes macro observations, actions, behavior log probabilities, values, and a replayable action prefix. Pass `--cpu` for CPU-compatible FP32 ONNX exports with no fixed GPU deployments.
+
+## Macro expert iteration
+
+```sh
+.venv/bin/python -m apps.run_rl.expert_iteration \
+  --checkpoint runs/full-run-ppo-act-clears-balanced/best.pt \
+  --out runs/macro-gumbel --seed 29800000 --episodes 32 --budget 16 --device cuda
+```
+
+Use a full-run act-clear checkpoint. The driver preserves its macro token format, reward weights, and Act 3 or full-run horizon. Each round exports the current macro policy, collects new Ironclad A20 runs from Neow, then trains the actor on the legal-action search targets and the scalar critic on discounted realized returns. The combat network is exported once; both real and imagined fights use the same greedy combat policy. Collection uses batched CPU inference; `--device` controls only training. Each round saves its trajectories, telemetry, and `trained.pt` under the output directory.
+
+`run_play --search-budget N` also enables search independently of training. Supply a separate `search_seed` with each job. `--search-noise 1` enables root exploration; the default is zero. Search spends the budget at the root, evaluating each sampled action at the next macro choice or terminal state. It resamples unrevealed outcomes without using the run seed, keeps revealed offers and the current map fixed, and conditions encounter draws on the consumed queue. This is a public-history approximation, not a posterior over LightSpeed seeds: in particular, relic pools exclude publicly revealed relics rather than reconstructing silently discarded draws. Search targets use completed Q and never include the sampled Gumbels themselves.

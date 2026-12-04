@@ -1,3 +1,4 @@
+#include "agents/search/gumbel.hpp"
 #include "agents/combat/search/gumbel/gumbel.hpp"
 #include "environments/combat/public.hpp"
 #include <algorithm>
@@ -114,30 +115,9 @@ private:
     std::vector<sts::BattleContext> worlds_;
 };
 
-std::vector<double> softmax(std::vector<double> x) {
-    const double top = *std::max_element(x.begin(), x.end());
-    double sum = 0;
-    for (auto& v : x) sum += v = std::exp(v - top);
-    for (auto& v : x) v /= sum;
-    return x;
-}
-
-// mctx qtransform_completed_by_mix_value: completed Q (unvisited = mixed value), shifted to zero, scaled (no min-max rescale).
 std::vector<double> sigma(const Node& n, const Gumbel::Settings& s) {
-    double prior_visited = 0, weighted = 0;
-    int most = 0;
-    for (std::size_t i = 0; i < n.keys.size(); ++i)
-        if (const int v = visits(n, i)) {
-            prior_visited += n.prior[i]; weighted += n.prior[i] * q(n, i);
-            most = std::max(most, v);
-        }
-    const int sum = total(n);
-    const double mixed = prior_visited > 0 ? (n.value + sum * weighted / prior_visited) / (sum + 1) : n.value;
-    std::vector<double> completed(n.keys.size());
-    for (std::size_t i = 0; i < completed.size(); ++i) completed[i] = visits(n, i) ? q(n, i) : mixed;
-    const double low = *std::min_element(completed.begin(), completed.end());
-    for (auto& v : completed) v = (s.maxvisit_init + most) * s.value_scale * ((v - low) / s.reward.win_bonus);
-    return completed;
+    return completed_q(n.value, n.prior, [&](std::size_t i) { return visits(n, i); },
+                       [&](std::size_t i) { return q(n, i); }, s.value_scale, s.maxvisit_init, s.reward.win_bonus);
 }
 
 // Which action a simulation takes at an interior node, and the policy target a node reports.
@@ -163,25 +143,6 @@ struct ImprovedPolicy {
 };
 
 using Selection = ImprovedPolicy;  // the selection rule the search uses
-
-// mctx seq_halving.get_sequence_of_considered_visits, stopping before a partial pass so every round
-// visits its considered actions equally.
-std::vector<int> halving_schedule(int m, int simulations) {
-    if (simulations <= 0) return {};
-    m = std::min(m, std::max(1, simulations / 2));
-    std::vector<int> out;
-    if (m <= 1) { for (int i = 0; i < simulations; ++i) out.push_back(i); return out; }
-    const int log2m = int(std::ceil(std::log2(double(m))));
-    std::vector<int> visits(m, 0);
-    for (int considered = m; int(out.size()) + considered <= simulations; considered = std::max(2, considered / 2)) {
-        const int extra = std::max(1, int(double(simulations) / (log2m * considered)));
-        for (int r = 0; r < extra && int(out.size()) + considered <= simulations; ++r) {
-            for (int i = 0; i < considered; ++i) out.push_back(visits[i]);
-            for (int i = 0; i < considered; ++i) ++visits[i];
-        }
-    }
-    return out;
-}
 
 // Edges are public keys because card slots can differ between worlds.
 sts::search::TransitionEffects play(sts::BattleContext& state, std::uint64_t key) {

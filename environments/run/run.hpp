@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 #include "sim/search/GameAction.h"
 #include <array>
+#include <bitset>
+#include <random>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -30,6 +32,9 @@ public:
     explicit Run(const nlohmann::json& position);
     void restore(std::span<const std::uint32_t> prefix);
     void step(std::size_t choice);
+    Run sample_continuation(std::mt19937_64& random) const;
+    std::uint32_t macro_action(std::size_t choice) const;
+    void step_macro(std::uint32_t action);
     Options options(bool route_prior = false, bool deck_tokens = false) const;
     infra::Tokens combat_tokens(nn::Encoding encoding) const;
     std::optional<CombatEnd> take_combat_end();
@@ -44,6 +49,7 @@ public:
 
 private:
     void advance();
+    void observe_relics();
 
     sts::GameContext state_;
     std::optional<player::Fight> fight_;
@@ -52,6 +58,7 @@ private:
     std::vector<player::Vitals> decisions_;
     std::optional<CombatEnd> combat_end_;
     std::vector<std::uint32_t> prefix_;
+    std::bitset<std::size(sts::relicEnumNames)> revealed_relics_;
     int cleared_act_ = 0;
     int macro_steps_ = 0;
     bool capped_ = false;
