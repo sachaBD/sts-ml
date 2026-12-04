@@ -47,14 +47,18 @@ class NativeCollectorTest(unittest.TestCase):
             macro = root / 'macro'
             write_model(combat, LAYOUT.width, 'inventory_v1', .5, 0)
             write_model(macro, 65, 'overworld', 1.5, 7)
-            jobs = ''.join(json.dumps({'seed': seed, 'policy_seed': seed + 100}) + '\n'
+            jobs = ''.join(json.dumps({'seed': seed, 'policy_seed': seed + 100, 'search_seed': seed + 200}) + '\n'
                            for seed in (17, 27, 37, 47))
             args = [BINARY, '--cpu', '--combat', str(combat), '--macro', str(macro),
                     '--sample-macro', '--deck-tokens', '--record-strategy', '--telemetry', str(root / 'telemetry.jsonl')]
 
-            def collect(actors, parallel):
+            def collect(actors, parallel, *, search=False):
+                command = args
+                if search:
+                    command = [arg for arg in args if arg != '--sample-macro'] + [
+                        '--search-budget', '2', '--outcome-success-weight', '0.5']
                 result = subprocess.run(
-                    [*args, '--actors', str(actors), '--parallel', str(parallel)],
+                    [*command, '--actors', str(actors), '--parallel', str(parallel)],
                     input=jobs, text=True, capture_output=True, timeout=30,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -67,11 +71,24 @@ class NativeCollectorTest(unittest.TestCase):
                 self.assertGreater(row['fights'], 0)
                 self.assertTrue(row['strategy'][0]['deck'])
                 self.assertTrue(all(0 <= step['action'] < len(step['actions']) for step in row['strategy']))
+                floors = [(end['floor'], end['hp']) for end in row['floor_ends']]
+                end = row['floor'] + (not row['capped'])
+                self.assertEqual([floor for floor, _ in floors], list(range(row['start_floor'], end)))
+                if row['outcome'] == 'death':
+                    self.assertEqual(floors[-1], (row['floor'], 0))
                 replay = native().Run(row['seed'])
                 replay.restore(row['prefix'])
                 self.assertTrue(replay.ended)
                 self.assertEqual((replay.act, replay.floor, replay.hp, replay.won, replay.capped),
                                  (row['act'], row['floor'], row['hp'], row['heart_win'], row['capped']))
+
+            searched = collect(2, 4, search=True)
+            self.assertEqual(len(searched), len(serial))
+            self.assertGreater(sum(row['search_combat_inferences'] for row in searched), 0)
+            for row in searched:
+                for step in row['strategy']:
+                    self.assertEqual(len(step['search_policy']), len(step['actions']))
+                    self.assertAlmostEqual(sum(step['search_policy']), 1.)
 
 
 if __name__ == '__main__':
