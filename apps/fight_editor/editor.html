@@ -91,12 +91,23 @@
   .muted { color: var(--muted); font-size: 12px; }
   pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
   .empty { padding: 40px; color: var(--muted); }
+  dialog { width: min(720px, 90vw); max-height: 80vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  .browser-head { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line);
+                  position: sticky; top: 0; background: var(--panel); }
+  .browser-head #browser-dir { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  #browser-list { list-style: none; margin: 0; padding: 6px; }
+  #browser-list li { padding: 5px 8px; border-radius: 5px; cursor: pointer; font-family: ui-monospace, monospace; font-size: 13px; }
+  #browser-list li:hover { background: var(--chip); }
+  #browser-list li.dir { color: #3f6fae; }
+  #browser-list li.none { color: var(--muted); cursor: default; }
 </style>
 </head>
 <body>
 <header>
   <h1>Fight editor</h1>
   <input class="path" id="path" placeholder="fights .jsonl path (relative to the repo root)">
+  <button id="browse">Browse…</button>
   <button id="open">Open</button>
   <button id="new">New file</button>
   <button class="primary" id="save">Save</button>
@@ -112,6 +123,14 @@
   <section class="fight" id="fight"></section>
 </main>
 <datalist id="relic-names"></datalist>
+<dialog id="browser">
+  <div class="browser-head">
+    <button id="browser-up" title="parent folder">↑</button>
+    <span id="browser-dir"></span>
+    <button id="browser-close">Close</button>
+  </div>
+  <ul id="browser-list"></ul>
+</dialog>
 <script>
 'use strict';
 let catalog, doc, selected = 0;
@@ -310,6 +329,7 @@ function render() {
   const grid = cardPicker.querySelector('.picker-grid'), scroll = grid.scrollTop;
   $('fight').replaceChildren(...(f ? absent(renderFight(f)) : [h('div', {class: 'empty'}, 'No fights in this file.')]));
   grid.scrollTop = scroll;
+  history.replaceState(null, '', f?.query ? `?${f.query}` : location.pathname);
 }
 
 async function save() {
@@ -326,7 +346,35 @@ async function save() {
 }
 
 const guard = () => !doc.dirty || confirm('Discard unsaved changes?');
-$('open').onclick = () => guard() && update('/api/open', {path: $('path').value.trim()}).then(ok => ok && (selected = 0, render()));
+
+async function openFile(path) {
+  if (!guard() || !await update('/api/open', {path})) return false;
+  selected = 0;
+  render();
+  return true;
+}
+
+// Folders and fights files on the server's machine, so an opened file keeps its path for saving back.
+let browsing;
+async function browse(dir) {
+  try {
+    const listing = await call('/api/files' + (dir ? `?dir=${encodeURIComponent(dir)}` : ''));
+    browsing = listing.dir;
+    $('browser-dir').textContent = listing.dir;
+    $('browser-up').onclick = () => browse(listing.parent);
+    $('browser-list').replaceChildren(...(listing.entries.length ? listing.entries.map(e => h('li', {
+      class: e.dir ? 'dir' : 'file',
+      onclick: async () => e.dir ? browse(e.path) : (await openFile(e.path)) && $('browser').close(),
+    }, e.dir ? `${e.name}/` : e.name)) : [h('li', {class: 'none'}, 'no folders or .jsonl files')]));
+    if (!$('browser').open) $('browser').showModal();
+  } catch (e) {
+    status(e.message, true);
+  }
+}
+
+$('browse').onclick = () => browse(browsing);
+$('browser-close').onclick = () => $('browser').close();
+$('open').onclick = () => openFile($('path').value.trim());
 $('new').onclick = () => guard() && update('/api/new', {}).then(() => (selected = 0, render()));
 $('save').onclick = save;
 $('add').onclick = () => fights('add').then(() => (selected = doc.fights.length - 1, render()));
@@ -338,7 +386,12 @@ window.addEventListener('beforeunload', e => doc?.dirty && e.preventDefault());
   catalog = await call('/api/catalog');
   cardPicker = buildCardPicker();
   $('relic-names').replaceChildren(...catalog.relics.map(n => h('option', {value: pretty(n)})));
-  doc = await call('/api/document');
+  if (location.search.length > 1) {
+    await update('/api/url', {query: location.search.slice(1)});
+    selected = doc?.selected ?? 0;
+  } else {
+    doc = await call('/api/document');
+  }
   render();
 })();
 </script>

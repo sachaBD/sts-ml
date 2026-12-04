@@ -46,10 +46,24 @@ class Document:
         self.rows[fight]['start'] = edit(self.rows[fight]['start'], op, **args)
         self.dirty = True
 
+    def starter(self):
+        """A freshly seeded Ironclad starter fight, not yet in the document."""
+        return seeded(dict(fight_id='', start=STARTER), self.fresh_id())
+
     def add(self):
-        """A freshly seeded Ironclad starter fight."""
-        self.rows.append(seeded(dict(fight_id='', start=STARTER), self.fresh_id()))
+        self.rows.append(self.starter())
         self.dirty = True
+
+    def adopt(self, row):
+        """The index of the fight with row's fight_id and start, adding row (renamed if its fight_id is taken)."""
+        for i, r in enumerate(self.rows):
+            if (r['fight_id'], r['start']) == (row['fight_id'], row['start']):
+                return i
+        if any(r['fight_id'] == row['fight_id'] for r in self.rows):
+            row = dict(row, fight_id=self.fresh_id())
+        self.rows.append(row)
+        self.dirty = True
+        return len(self.rows) - 1
 
     def duplicate(self, fight):
         row = copy.deepcopy(self.rows[fight])

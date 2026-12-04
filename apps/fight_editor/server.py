@@ -6,6 +6,7 @@ import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
 
@@ -13,6 +14,7 @@ from environments.combat.start_edits import ROOMS, SCALARS, problems
 
 from .card_art import CardArt
 from .document import Document
+from .start_url import from_query, to_query
 
 PAGE = Path(__file__).with_name('editor.html')
 GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
@@ -32,9 +34,21 @@ def for_javascript(value):
     return value
 
 
-def view(doc):
-    return dict(path=str(doc.path or ''), dirty=doc.dirty,
-                fights=[dict(row, start=for_javascript(row['start']), problems=problems(row['start'])) for row in doc.rows])
+def view(doc, **extra):
+    fights = []
+    for row in doc.rows:
+        found = problems(row['start'])
+        fights.append(dict(row, start=for_javascript(row['start']), problems=found, query=None if found else to_query(row)))
+    return dict(path=str(doc.path or ''), dirty=doc.dirty, **extra, fights=fights)
+
+
+def listing(directory):
+    """directory's visible subdirectories and fights files."""
+    directory = directory.resolve()
+    entries = [p for p in directory.iterdir() if not p.name.startswith('.') and (p.is_dir() or p.suffix == '.jsonl')]
+    entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
+    return dict(dir=str(directory), parent=str(directory.parent),
+                entries=[dict(name=p.name, path=str(p), dir=p.is_dir()) for p in entries])
 
 
 def handler(doc, art):
@@ -42,21 +56,29 @@ def handler(doc, art):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            card = self.path.removeprefix('/art/cards/').removesuffix('.png')
-            if self.path == '/':
+            url = urlsplit(self.path)
+            card = url.path.removeprefix('/art/cards/').removesuffix('.png')
+            if url.path == '/':
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
-            elif self.path == '/api/catalog':
+            elif url.path == '/api/catalog':
                 self.json(200, catalog)
             elif art and card in catalog['card_art']:
                 self.reply(200, art.png(card), 'image/png', cache='max-age=86400')
-            elif self.path == '/api/document':
+            elif url.path == '/api/document':
                 self.json(200, view(doc))
+            elif url.path == '/api/files':
+                directory = parse_qs(url.query).get('dir', [doc.path.parent if doc.path else '.'])[0]
+                try:
+                    self.json(200, listing(Path(directory)))
+                except OSError as e:
+                    self.json(400, dict(error=f'{type(e).__name__}: {e}'))
             else:
                 self.json(404, dict(error='not found'))
 
         def do_POST(self):
             nonlocal doc
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or '{}')
+            extra = {}
             try:
                 match self.path:
                     case '/api/open':
@@ -68,6 +90,8 @@ def handler(doc, art):
                         doc.save(body['path'], body.get('overwrite', False))
                     case '/api/edit':
                         doc.edit(body['fight'], body['op'], **body.get('args', {}))
+                    case '/api/url':
+                        extra['selected'] = doc.adopt(from_query(body['query'], doc.starter()))
                     case '/api/fights' if body['op'] in FIGHT_OPS:
                         getattr(doc, body['op'])(**body.get('args', {}))
                     case _:
@@ -76,7 +100,7 @@ def handler(doc, art):
                 return self.json(409, dict(error=f'exists: {e}'))
             except (KeyError, IndexError, TypeError, ValueError, OSError) as e:
                 return self.json(400, dict(error=f'{type(e).__name__}: {e}'))
-            self.json(200, view(doc))
+            self.json(200, view(doc, **extra))
 
         def json(self, code, value):
             self.reply(code, json.dumps(value).encode(), 'application/json')
