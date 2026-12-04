@@ -37,21 +37,20 @@ def export_cpu(directory, model, readout, outputs, lanes):
     (directory / MANIFEST).write_text(tomli_w.dumps(manifest))
 
 
-def monte_carlo(result, objective=None):
-    value = 0.
-    for row in reversed(result['strategy']):
-        value = row['reward'] + result['discount'] * value
-        row['return'] = value
-        if objective is not None:
+def training_rows(result, objective=None):
+    rows = result['strategy']
+    if objective is not None:
+        for row in rows:
             row['value_targets'] = value_targets(result, row['floor'], objective)
-    return result['strategy']
+    return rows
 
 
 def collect(args, directory, combat, macro, settings, seeds, rng, success_weight):
     commands = [str(args.worker), '--cpu', '--combat', str(combat), '--macro', str(macro),
                 '--parallel', str(args.parallel), '--record-strategy',
                 '--progress-reward', str(settings['progress_reward']),
-                '--search-budget', str(args.budget), '--search-noise', '1',
+                '--search-budget', str(args.budget), '--search-fast-budget', str(args.fast_budget),
+                '--search-full-share', str(args.full_share), '--search-noise', '1',
                 '--telemetry', str(directory / 'telemetry.jsonl')]
     if success_weight is not None:
         commands.extend(('--outcome-success-weight', str(success_weight)))
@@ -113,7 +112,8 @@ def train(args):
         start_seed = args.seed + round_index * args.episodes
         results = collect(args, directory, combat_export, directory / 'teacher', settings,
                           range(start_seed, start_seed + args.episodes), rng, success_weight)
-        rows = [row for result in results for row in monte_carlo(result, objective if settings['outcome_heads'] else None)]
+        rows = [row for result in results
+                for row in training_rows(result, objective if settings['outcome_heads'] else None)]
         losses = []
         for _ in range(args.epochs):
             rng.shuffle(rows)
@@ -132,12 +132,13 @@ def train(args):
         report = dict(round=round_index + 1, runs=len(results), rows=len(rows), seconds=monotonic() - began,
                       loss=sum(loss * n for loss, n in losses) / sum(n for _, n in losses),
                       outcome_search=use_outcome, success_weight=success_weight)
-        keys = ('macro_inferences', 'combat_inferences', 'search_macro_inferences', 'search_combat_inferences')
+        keys = ('searches', 'full_searches', 'macro_inferences', 'combat_inferences',
+                'search_macro_inferences', 'search_combat_inferences')
         report.update({key: sum(r[key] for r in results) for key in keys})
         print(json.dumps(report), flush=True)
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkpoint', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
@@ -147,18 +148,30 @@ def main():
     parser.add_argument('--seed', required=True, type=int, help='first fresh run seed')
     for name, default in dict(episodes=32, rounds=1, parallel=16, lanes=4, epochs=2, budget=16, batch_size=128).items():
         parser.add_argument('--' + name.replace('_', '-'), type=int, default=default)
+    parser.add_argument('--fast-budget', type=int, default=None, help='fast search budget; defaults to budget // 4')
+    parser.add_argument('--full-share', type=float, default=.25, help='full search probability per macro move')
     parser.add_argument('--outcome-heads', action='store_true')
     parser.add_argument('--soft-policy', action='store_true')
     parser.add_argument('--success-weight', type=float, default=0.)
     parser.add_argument('--lr', type=float, default=1e-4)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if min(args.episodes, args.rounds, args.parallel, args.lanes, args.epochs, args.budget, args.batch_size) < 1:
         parser.error('episode, round, parallel, lane, epoch, budget and batch counts must be positive')
+    if args.fast_budget is None:
+        args.fast_budget = max(1, args.budget // 4)
+    if not 0 <= args.fast_budget <= args.budget:
+        parser.error('--fast-budget must be between 0 and --budget')
+    if not 0 < args.full_share <= 1:
+        parser.error('--full-share must be in (0, 1]')
     if not 0 <= args.seed <= (1 << 64) - args.episodes * args.rounds:
         parser.error('run seeds must fit in 64 bits')
     if not 0 <= args.success_weight <= 1:
         parser.error('--success-weight must be in [0, 1]')
-    train(args)
+    return args
+
+
+def main(argv=None):
+    train(parse_args(argv))
 
 
 if __name__ == '__main__':
