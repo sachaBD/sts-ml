@@ -38,8 +38,10 @@ std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem
     const auto file = models / required<std::string>(cpu["file"], "cpu file");
     const auto lanes = required<int>(cpu["lanes"], "cpu lanes");
     const auto batch = required<int>(cpu["batch"], "cpu batch");
-    network.push_back(backends == Backends::cuda ? infra::cuda_backend(file, lanes, batch)
-                                                : infra::cpu_backend(file, lanes, batch));
+    const int min_tokens = cpu["min_tokens"].value_or(2);
+    const int max_tokens = cpu["max_tokens"].value_or(256);
+    network.push_back(backends == Backends::cuda ? infra::cuda_backend(file, lanes, batch, width, min_tokens, max_tokens)
+                                                 : infra::cpu_backend(file, lanes, batch));
     for (const auto& backend : network)
         if (backend->width() != width) throw std::invalid_argument{backend->name() + " model token width does not match the encoder"};
     return network;
