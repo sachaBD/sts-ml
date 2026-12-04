@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fight editor</title>
+<style>
+  :root { --bg: #f6f5f2; --panel: #fff; --ink: #1f1f1d; --muted: #77756f; --line: #e2dfd8; --accent: #b4442c;
+          --good: #2d7a4f; --bad: #b3261e; --chip: #f0eee9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; }
+  header .path { flex: 1; min-width: 200px; }
+  #status { color: var(--muted); font-size: 12px; min-width: 120px; text-align: right; }
+  #status.error { color: var(--bad); }
+  main { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 51px); }
+  nav { border-right: 1px solid var(--line); background: var(--panel); padding: 10px; overflow-y: auto; }
+  nav .tools { display: flex; gap: 6px; margin-bottom: 8px; }
+  nav ol { list-style: none; margin: 0; padding: 0; }
+  nav li { padding: 6px 8px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis;
+           white-space: nowrap; font-size: 12px; }
+  nav li:hover { background: var(--chip); }
+  nav li.selected { background: var(--ink); color: #fff; }
+  nav li .enc { display: block; font-size: 11px; opacity: .7; }
+  nav li.invalid::before { content: '● '; color: var(--bad); }
+  section.fight { padding: 16px 20px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+                  align-content: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px;
+             display: flex; justify-content: space-between; }
+  .problems { background: #fbeceb; border-color: #f0c4c0; color: var(--bad); }
+  .problems ul { margin: 0; padding-left: 18px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 12px; }
+  label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); }
+  input, select, button { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
+                          background: #fff; color: var(--ink); }
+  input[type=number] { width: 100%; }
+  button { cursor: pointer; background: var(--chip); }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 10px; }
+  .row input[list] { flex: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 9px; border-radius: 14px;
+          background: var(--chip); font-size: 13px; }
+  .chip input { width: 52px; padding: 1px 4px; font-size: 12px; }
+  .x { border: none; background: none; color: var(--muted); padding: 0 5px; font-size: 15px; line-height: 1; }
+  .x:hover { color: var(--bad); }
+  .deck-editor { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 20px; }
+  @media (max-width: 1000px) { .deck-editor { grid-template-columns: 1fr; } }
+  .deck-editor h3 { margin: 0 0 8px; font-size: 13px; }
+  .deck-editor h3 .muted { font-weight: normal; }
+  .picker { border-right: 1px solid var(--line); padding-right: 20px; }
+  .picker .row { margin: 0 0 8px; }
+  .picker input[type=search] { flex: 1; }
+  .deck, .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px;
+                        align-content: start; }
+  .picker-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); max-height: 72vh; overflow-y: auto;
+                 padding: 3px; }
+  .playing-card[hidden] { display: none; }
+  .picker-grid .playing-card { cursor: pointer; transition: transform .08s; }
+  .picker-grid .playing-card:hover { transform: translateY(-2px); box-shadow: 0 3px 8px rgba(0,0,0,.18); }
+  .picker-grid.upgraded .name { color: var(--good); }
+  .picker-grid.upgraded .name::after { content: '+'; }
+  .playing-card { --kind: var(--muted); position: relative; display: flex; flex-direction: column; border-radius: 8px;
+                  border: 2px solid var(--kind); background: var(--panel); font-size: 12px; }
+  .playing-card[data-kind=attack] { --kind: #b4442c; }
+  .playing-card[data-kind=skill] { --kind: #3f6fae; }
+  .playing-card[data-kind=power] { --kind: #c79a2a; }
+  .playing-card[data-kind=curse] { --kind: #5b3f6e; }
+  .playing-card[data-kind=status] { --kind: #6f6f6f; }
+  .playing-card .art { aspect-ratio: 500 / 380; background: var(--chip); border-radius: 6px 6px 0 0; overflow: hidden; }
+  .playing-card .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .playing-card .name { padding: 4px 6px 2px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
+                        white-space: nowrap; border-top: 2px solid var(--kind); }
+  .playing-card.upgraded .name { color: var(--good); }
+  .playing-card.bottled { box-shadow: 0 0 0 3px #e8a23a; }
+  .playing-card .controls { display: flex; gap: 4px; align-items: center; padding: 2px 4px 5px 6px; }
+  .playing-card .controls .x { margin-left: auto; }
+  .toggle { padding: 0 6px; font-size: 12px; min-width: 24px; }
+  .toggle.on { background: var(--good); color: #fff; border-color: var(--good); }
+  [data-tip] { position: relative; }
+  [data-tip]:hover::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 2;
+                            padding: 2px 6px; border-radius: 4px; background: var(--ink); color: #fff; font-size: 11px;
+                            font-weight: normal; white-space: nowrap; pointer-events: none; }
+  .x[data-tip]:hover::after { left: auto; right: 0; }
+  .bottle.on { background: #e8a23a; border-color: #e8a23a; }
+  .slots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 12px; }
+  pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  .empty { padding: 40px; color: var(--muted); }
+  dialog { width: min(720px, 90vw); max-height: 80vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  .browser-head { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line);
+                  position: sticky; top: 0; background: var(--panel); }
+  .browser-head #browser-dir { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  #browser-list { list-style: none; margin: 0; padding: 6px; }
+  #browser-list li { padding: 5px 8px; border-radius: 5px; cursor: pointer; font-family: ui-monospace, monospace; font-size: 13px; }
+  #browser-list li:hover { background: var(--chip); }
+  #browser-list li.dir { color: #3f6fae; }
+  #browser-list li.none { color: var(--muted); cursor: default; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fight editor</h1>
+  <input class="path" id="path" placeholder="fights .jsonl path (relative to the repo root)">
+  <button id="browse">Browse…</button>
+  <button id="open">Open</button>
+  <button id="new">New file</button>
+  <button class="primary" id="save">Save</button>
+  <span id="status"></span>
+</header>
+<main>
+  <nav>
+    <div class="tools">
+      <button id="add">+ Fight</button><button id="duplicate">Duplicate</button><button id="delete">Delete</button>
+    </div>
+    <ol id="fights"></ol>
+  </nav>
+  <section class="fight" id="fight"></section>
+</main>
+<datalist id="relic-names"></datalist>
+<dialog id="browser">
+  <div class="browser-head">
+    <button id="browser-up" title="parent folder">↑</button>
+    <span id="browser-dir"></span>
+    <button id="browser-close">Close</button>
+  </div>
+  <ul id="browser-list"></ul>
+</dialog>
+<script>
+'use strict';
+let catalog, doc, selected = 0;
+
+const KINDS = ['attack', 'skill', 'power', 'status', 'curse'];
+const COLORS = {Ironclad: ['red', 'colorless', 'curse', 'status'], Red: ['red'], Colorless: ['colorless'],
+                'Curse & status': ['curse', 'status'], 'All characters': null};
+let cardPicker;
+// A card name without the character color the simulator appends to shared names (STRIKE_RED → Strike).
+const cardName = name => pretty(name.replace(/_(RED|GREEN|BLUE|PURPLE)$/, ''));
+const pretty = name => name.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+const $ = id => document.getElementById(id);
+
+const absent = nodes => nodes.filter(n => n != null);
+
+// Builds DOM nodes; text is never parsed as HTML.
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key === 'class') node.className = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (value !== false && value != null) node[key] = value;
+  }
+  node.append(...absent(children.flat()));
+  return node;
+}
+
+function status(text, error = false) {
+  $('status').textContent = text;
+  $('status').className = error ? 'error' : '';
+}
+
+async function call(url, body) {
+  const response = await fetch(url, body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)});
+  const value = await response.json();
+  if (!response.ok) throw Object.assign(new Error(value.error), {code: response.status});
+  return value;
+}
+
+async function update(url, body) {
+  try {
+    doc = await call(url, body);
+    selected = Math.min(selected, Math.max(0, doc.fights.length - 1));
+    render();
+    return true;
+  } catch (e) {
+    status(e.message, true);
+    return false;
+  }
+}
+
+const edit = (op, args) => update('/api/edit', {fight: selected, op, args});
+const fights = (op, args = {}) => update('/api/fights', {op, args});
+
+function select(names, value, onchange, skipFirst = false) {
+  return h('select', {onchange},
+    names.map((name, i) => (skipFirst && i === 0) ? null : h('option', {value: i, selected: i === value}, pretty(name))));
+}
+
+function number(label, value, onchange) {
+  return h('label', {}, label, h('input', {type: 'number', value, onchange: e => onchange(+e.target.value)}));
+}
+
+// A name typed into a datalist input, as its catalog index.
+function picker(listId, names, placeholder, onpick, extra = []) {
+  const input = h('input', {placeholder});
+  input.setAttribute('list', listId);
+  const pick = () => {
+    const index = names.findIndex(n => pretty(n) === input.value || n === input.value);
+    if (index < 0) return status(`unknown: ${input.value}`, true);
+    onpick(index);
+    input.value = '';
+    input.focus();
+  };
+  input.addEventListener('keydown', e => e.key === 'Enter' && pick());
+  return h('div', {class: 'row'}, input, ...extra, h('button', {onclick: pick}, 'Add'));
+}
+
+// A card as the game shows it: portrait over its name, bordered by its kind.
+function cardFace(name, upgraded, props = {}, ...below) {
+  const art = catalog.card_art[name];
+  return h('div', {...props, class: `playing-card${upgraded ? ' upgraded' : ''} ${props.class ?? ''}`,
+                   dataset: {kind: art?.kind ?? ''}},
+    h('div', {class: 'art'}, art ? h('img', {src: `/art/cards/${name}.png`, alt: '', loading: 'lazy'}) : null),
+    h('div', {class: 'name'}, cardName(name) + (upgraded ? '+' : '')),
+    ...below);
+}
+
+// Built once and kept across renders, so its search, filters and scroll survive each edit.
+function buildCardPicker() {
+  const search = h('input', {type: 'search', placeholder: 'search cards…'});
+  const color = h('select', {}, Object.keys(COLORS).map(c => h('option', {value: c}, c)));
+  const upgraded = h('input', {type: 'checkbox'});
+  const grid = h('div', {class: 'picker-grid'});
+  const add = name => edit('add_card', {id: catalog.cards.indexOf(name), upgraded: upgraded.checked});
+  const rank = name => KINDS.indexOf(catalog.card_art[name]?.kind);
+  const faces = catalog.cards.slice(1)
+    .sort((a, b) => rank(a) - rank(b) || cardName(a).localeCompare(cardName(b)))
+    .map(name => ({name, node: cardFace(name, false, {onclick: () => add(name)})}));
+  grid.append(...faces.map(f => f.node));
+  const filter = () => {
+    const query = search.value.trim().toLowerCase(), colors = COLORS[color.value];
+    for (const f of faces) {
+      const art = catalog.card_art[f.name];
+      f.node.hidden = !cardName(f.name).toLowerCase().includes(query) || Boolean(colors && art && !colors.includes(art.color));
+    }
+  };
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', e => {
+    const first = faces.find(f => !f.node.hidden);
+    if (e.key === 'Enter' && first) add(first.name);
+  });
+  color.addEventListener('change', filter);
+  upgraded.addEventListener('change', () => grid.classList.toggle('upgraded', upgraded.checked));
+  filter();
+  return h('div', {class: 'picker'}, h('h3', {}, 'Add card ', h('span', {class: 'muted'}, 'click to add')),
+    h('div', {class: 'row'}, search),
+    h('div', {class: 'row'}, color, h('label', {style: 'display:flex;gap:4px;align-items:center'}, upgraded, 'upgraded')),
+    grid);
+}
+
+function renderList() {
+  $('fights').replaceChildren(...doc.fights.map((f, i) => h('li', {
+    class: [i === selected ? 'selected' : '', f.problems.length ? 'invalid' : ''].join(' '),
+    title: f.fight_id, onclick: () => { selected = i; render(); },
+  }, f.fight_id, h('span', {class: 'enc'}, `${pretty(catalog.encounters[f.start.encounter] ?? '?')} · floor ${f.start.floor}`))));
+}
+
+function renderFight(f) {
+  const s = f.start;
+  const problems = f.problems.length ? h('div', {class: 'card wide problems'},
+    h('h2', {}, 'Cannot save'), h('ul', {}, f.problems.map(p => h('li', {}, p)))) : null;
+
+  const fight = h('div', {class: 'card'}, h('h2', {}, 'Fight'),
+    h('div', {class: 'fields'},
+      h('label', {}, 'fight_id', h('input', {value: f.fight_id, onchange: e => fights('rename', {fight: selected, fight_id: e.target.value})})),
+      h('label', {}, 'encounter', select(catalog.encounters, s.encounter, e => edit('set_field', {field: 'encounter', value: +e.target.value}), true)),
+      number('act', s.act, v => edit('set_field', {field: 'act', value: v})),
+      number('floor', s.floor, v => edit('set_field', {field: 'floor', value: v})),
+      number('ascension', s.ascension, v => edit('set_field', {field: 'ascension', value: v})),
+      h('label', {}, 'room', select(catalog.rooms, s.cur_room, e => edit('set_field', {field: 'cur_room', value: +e.target.value}))),
+      h('label', {}, 'last room', select(catalog.rooms, s.last_room, e => edit('set_field', {field: 'last_room', value: +e.target.value}))),
+      number('burning elite buff (-1 none)', s.burning_elite_buff, v => edit('set_field', {field: 'burning_elite_buff', value: v}))));
+
+  const seed = h('input', {value: s.seed});
+  const player = h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
+    h('div', {class: 'fields'},
+      number('hp', s.hp, v => edit('set_field', {field: 'hp', value: v})),
+      number('max hp', s.max_hp, v => edit('set_field', {field: 'max_hp', value: v})),
+      number('gold', s.gold, v => edit('set_field', {field: 'gold', value: v}))),
+    h('div', {class: 'row'}, h('span', {class: 'muted'}, 'seed'), seed,
+      h('button', {onclick: () => edit('reseed', {seed: seed.value})}, 'Set'),
+      h('button', {onclick: () => edit('reseed', {seed: String(Math.floor(Math.random() * 2 ** 53))})}, 'Random')));
+
+  const relics = h('div', {class: 'card'}, h('h2', {}, 'Relics', h('span', {}, s.relics.length)),
+    h('div', {class: 'chips'}, s.relics.map((r, i) => h('span', {class: 'chip', title: 'data: relic counter'},
+      pretty(catalog.relics[r.id] ?? '?'),
+      h('input', {type: 'number', value: r.data, onchange: e => edit('set_relic_data', {index: i, data: +e.target.value})}),
+      h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_relic', {index: i})}, '×')))),
+    picker('relic-names', catalog.relics, 'add relic…', id => edit('add_relic', {id})));
+
+  const potions = h('div', {class: 'card'}, h('h2', {}, 'Potions'),
+    h('div', {class: 'slots'}, s.potions.map((p, i) =>
+      select(catalog.potions, p, e => edit('set_potion', {slot: i, id: +e.target.value}), true))),
+    h('div', {class: 'row'}, h('span', {class: 'muted'}, 'slots'),
+      h('input', {type: 'number', min: 0, max: 5, value: s.potion_capacity, style: 'width:60px',
+                  onchange: e => edit('set_potion_capacity', {capacity: +e.target.value})})));
+
+  const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck'),
+    h('div', {class: 'deck-editor'}, cardPicker,
+      h('div', {}, h('h3', {}, 'Current deck ', h('span', {class: 'muted'}, `${s.deck.length} cards`)),
+        h('div', {class: 'deck'}, s.deck.map((c, i) => {
+          const bottled = s.bottled.includes(i);
+          return cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {class: bottled ? 'bottled' : ''},
+            h('div', {class: 'controls'},
+              h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, dataset: {tip: c.upgraded ? 'upgraded' : 'upgrade'},
+                           onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
+              h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, dataset: {tip: bottled ? 'bottled' : 'bottle'},
+                           onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
+              c.misc ? h('span', {class: 'muted', dataset: {tip: 'misc'}}, c.misc) : null,
+              h('button', {class: 'x', dataset: {tip: 'remove'}, onclick: () => edit('remove_card', {index: i})}, '×')));
+        })))));
+
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'start JSON'),
+    h('pre', {}, JSON.stringify(s, null, 1)));
+
+  return [problems, fight, player, relics, potions, deck, raw];
+}
+
+function render() {
+  if (!$('path').matches(':focus')) $('path').value = doc.path;
+  status(doc.dirty ? 'unsaved changes' : (doc.path ? 'saved' : ''));
+  renderList();
+  const f = doc.fights[selected];
+  const grid = cardPicker.querySelector('.picker-grid'), scroll = grid.scrollTop;
+  $('fight').replaceChildren(...(f ? absent(renderFight(f)) : [h('div', {class: 'empty'}, 'No fights in this file.')]));
+  grid.scrollTop = scroll;
+  history.replaceState(null, '', f?.query ? `?${f.query}` : location.pathname);
+}
+
+async function save() {
+  const path = $('path').value.trim();
+  if (!path) return status('enter a path to save to', true);
+  try {
+    doc = await call('/api/save', {path});
+  } catch (e) {
+    if (e.code !== 409) return status(e.message, true);
+    if (!confirm(`${path} exists. Replace it?`)) return;
+    if (!await update('/api/save', {path, overwrite: true})) return;
+  }
+  render();
+}
+
+const guard = () => !doc.dirty || confirm('Discard unsaved changes?');
+
+async function openFile(path) {
+  if (!guard() || !await update('/api/open', {path})) return false;
+  selected = 0;
+  render();
+  return true;
+}
+
+// Folders and fights files on the server's machine, so an opened file keeps its path for saving back.
+let browsing;
+async function browse(dir) {
+  try {
+    const listing = await call('/api/files' + (dir ? `?dir=${encodeURIComponent(dir)}` : ''));
+    browsing = listing.dir;
+    $('browser-dir').textContent = listing.dir;
+    $('browser-up').onclick = () => browse(listing.parent);
+    $('browser-list').replaceChildren(...(listing.entries.length ? listing.entries.map(e => h('li', {
+      class: e.dir ? 'dir' : 'file',
+      onclick: async () => e.dir ? browse(e.path) : (await openFile(e.path)) && $('browser').close(),
+    }, e.dir ? `${e.name}/` : e.name)) : [h('li', {class: 'none'}, 'no folders or .jsonl files')]));
+    if (!$('browser').open) $('browser').showModal();
+  } catch (e) {
+    status(e.message, true);
+  }
+}
+
+$('browse').onclick = () => browse(browsing);
+$('browser-close').onclick = () => $('browser').close();
+$('open').onclick = () => openFile($('path').value.trim());
+$('new').onclick = () => guard() && update('/api/new', {}).then(() => (selected = 0, render()));
+$('save').onclick = save;
+$('add').onclick = () => fights('add').then(() => (selected = doc.fights.length - 1, render()));
+$('duplicate').onclick = () => fights('duplicate', {fight: selected}).then(() => (selected += 1, render()));
+$('delete').onclick = () => doc.fights.length && confirm('Delete this fight?') && fights('delete', {fight: selected});
+window.addEventListener('beforeunload', e => doc?.dirty && e.preventDefault());
+
+(async () => {
+  catalog = await call('/api/catalog');
+  cardPicker = buildCardPicker();
+  $('relic-names').replaceChildren(...catalog.relics.map(n => h('option', {value: pretty(n)})));
+  if (location.search.length > 1) {
+    await update('/api/url', {query: location.search.slice(1)});
+    selected = doc?.selected ?? 0;
+  } else {
+    doc = await call('/api/document');
+  }
+  render();
+})();
+</script>
+</body>
+</html>
