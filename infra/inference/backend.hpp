@@ -2,6 +2,7 @@
 // The model contract (ONNX): "tokens" [batch, tokens, width] -> "value" [batch], "logits" [batch, tokens].
 // Optional "outcome" [batch, bins] and "thinking" [batch, rounds] are additional readouts.
 // Rows are padded with all-zero tokens; a row's legal actions are its last `actions` tokens.
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -46,6 +47,9 @@ public:
 std::unique_ptr<Backend> gpu_backend(const std::vector<std::filesystem::path>& fixed, int lanes);
 // onnx: the dynamic-shape fp32 model.
 std::unique_ptr<Backend> cpu_backend(const std::filesystem::path& onnx, int lanes, int batch);
-// onnx: the dynamic-shape model on ONNX Runtime CUDA sessions; CUDA batches group rows by token length.
-std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch);
+// onnx: the dynamic-shape model on an ONNX Runtime CUDA session; CUDA batches group rows by token length.
+// The session's arena is one fixed block of `memory` bytes, and it runs no more lanes than its largest call fits.
+std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch, std::size_t memory);
+// Free device memory, less headroom for CUDA allocations made outside the session arenas.
+std::size_t cuda_arena_budget();
 }  // namespace stsrl::infra
