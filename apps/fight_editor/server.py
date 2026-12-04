@@ -17,6 +17,7 @@ from .document import Document
 from .start_url import from_query, to_query
 
 PAGE = Path(__file__).with_name('editor.html')
+RUNS = Path(__file__).resolve().parents[2] / 'runs'
 GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
 CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
 JS_SAFE = 2 ** 53
@@ -51,7 +52,7 @@ def listing(directory):
                 entries=[dict(name=p.name, path=str(p), dir=p.is_dir()) for p in entries])
 
 
-def handler(doc, art):
+def handler(doc, art, runs):
     catalog = dict(CATALOG, card_art=art.labels() if art else {})
 
     class Handler(BaseHTTPRequestHandler):
@@ -67,7 +68,7 @@ def handler(doc, art):
             elif url.path == '/api/document':
                 self.json(200, view(doc))
             elif url.path == '/api/files':
-                directory = parse_qs(url.query).get('dir', [doc.path.parent if doc.path else '.'])[0]
+                directory = parse_qs(url.query).get('dir', [runs])[0]
                 try:
                     self.json(200, listing(Path(directory)))
                 except OSError as e:
@@ -124,6 +125,7 @@ def main():
     parser.add_argument('fights', nargs='?', type=Path, help='JSONL of {fight_id, start}; a starter fight if omitted')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8750)
+    parser.add_argument('--runs', type=Path, default=RUNS, help='where Browse… starts')
     parser.add_argument('--game-jar', type=Path, default=GAME_JAR, help="the game's desktop-1.0.jar, for card art")
     args = parser.parse_args()
     art = CardArt(args.game_jar) if args.game_jar.is_file() else None
@@ -132,6 +134,6 @@ def main():
     doc = Document.open(args.fights) if args.fights else Document()
     if not args.fights:
         doc.add()
-    with HTTPServer((args.host, args.port), handler(doc, art)) as server:
+    with HTTPServer((args.host, args.port), handler(doc, art, args.runs)) as server:
         print(f'http://{args.host}:{args.port}/', flush=True)
         server.serve_forever()

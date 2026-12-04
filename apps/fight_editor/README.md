@@ -17,4 +17,4 @@ Edits live in `environments/combat/start_edits.py`; a new kind of edit is one fu
 
 The address bar holds the selected fight's values (`start_url.py`), e.g. `?encounter=CHAMP&hp=40&deck=BASH+*2,INFLAME`.
 Opening such a link selects that fight, or adds it; fields a link leaves out come from the starter fight. **Browse…**
-lists folders and `.jsonl` files on the server's machine.
+lists folders and `.jsonl` files on the server's machine, starting in this checkout's `runs/` (`--runs`).
