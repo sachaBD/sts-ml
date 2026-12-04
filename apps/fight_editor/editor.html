@@ -48,7 +48,22 @@
   .chip input { width: 52px; padding: 1px 4px; font-size: 12px; }
   .x { border: none; background: none; color: var(--muted); padding: 0 5px; font-size: 15px; line-height: 1; }
   .x:hover { color: var(--bad); }
-  .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
+  .deck-editor { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 20px; }
+  @media (max-width: 1000px) { .deck-editor { grid-template-columns: 1fr; } }
+  .deck-editor h3 { margin: 0 0 8px; font-size: 13px; }
+  .deck-editor h3 .muted { font-weight: normal; }
+  .picker { border-right: 1px solid var(--line); padding-right: 20px; }
+  .picker .row { margin: 0 0 8px; }
+  .picker input[type=search] { flex: 1; }
+  .deck, .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px;
+                        align-content: start; }
+  .picker-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); max-height: 72vh; overflow-y: auto;
+                 padding: 3px; }
+  .playing-card[hidden] { display: none; }
+  .picker-grid .playing-card { cursor: pointer; transition: transform .08s; }
+  .picker-grid .playing-card:hover { transform: translateY(-2px); box-shadow: 0 3px 8px rgba(0,0,0,.18); }
+  .picker-grid.upgraded .name { color: var(--good); }
+  .picker-grid.upgraded .name::after { content: '+'; }
   .playing-card { --kind: var(--muted); position: relative; display: flex; flex-direction: column; border-radius: 8px;
                   border: 2px solid var(--kind); background: var(--panel); overflow: hidden; font-size: 12px; }
   .playing-card[data-kind=attack] { --kind: #b4442c; }
@@ -91,14 +106,21 @@
   </nav>
   <section class="fight" id="fight"></section>
 </main>
-<datalist id="card-names"></datalist>
 <datalist id="relic-names"></datalist>
 <script>
 'use strict';
 let catalog, doc, selected = 0;
 
+const KINDS = ['attack', 'skill', 'power', 'status', 'curse'];
+const COLORS = {Ironclad: ['red', 'colorless', 'curse', 'status'], Red: ['red'], Colorless: ['colorless'],
+                'Curse & status': ['curse', 'status'], 'All characters': null};
+let cardPicker;
+// A card name without the character color the simulator appends to shared names (STRIKE_RED → Strike).
+const cardName = name => pretty(name.replace(/_(RED|GREEN|BLUE|PURPLE)$/, ''));
 const pretty = name => name.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
 const $ = id => document.getElementById(id);
+
+const absent = nodes => nodes.filter(n => n != null);
 
 // Builds DOM nodes; text is never parsed as HTML.
 function h(tag, props = {}, ...children) {
@@ -109,7 +131,7 @@ function h(tag, props = {}, ...children) {
     else if (key === 'dataset') Object.assign(node.dataset, value);
     else if (value !== false && value != null) node[key] = value;
   }
-  node.append(...children.flat().filter(c => c != null));
+  node.append(...absent(children.flat()));
   return node;
 }
 
@@ -164,6 +186,49 @@ function picker(listId, names, placeholder, onpick, extra = []) {
   return h('div', {class: 'row'}, input, ...extra, h('button', {onclick: pick}, 'Add'));
 }
 
+// A card as the game shows it: portrait over its name, bordered by its kind.
+function cardFace(name, upgraded, props = {}, ...below) {
+  const art = catalog.card_art[name];
+  return h('div', {...props, class: `playing-card${upgraded ? ' upgraded' : ''} ${props.class ?? ''}`,
+                   dataset: {kind: art?.kind ?? ''}, title: name},
+    h('div', {class: 'art'}, art ? h('img', {src: `/art/cards/${name}.png`, alt: '', loading: 'lazy'}) : null),
+    h('div', {class: 'name'}, cardName(name) + (upgraded ? '+' : '')),
+    ...below);
+}
+
+// Built once and kept across renders, so its search, filters and scroll survive each edit.
+function buildCardPicker() {
+  const search = h('input', {type: 'search', placeholder: 'search cards…'});
+  const color = h('select', {}, Object.keys(COLORS).map(c => h('option', {value: c}, c)));
+  const upgraded = h('input', {type: 'checkbox'});
+  const grid = h('div', {class: 'picker-grid'});
+  const add = name => edit('add_card', {id: catalog.cards.indexOf(name), upgraded: upgraded.checked});
+  const rank = name => KINDS.indexOf(catalog.card_art[name]?.kind);
+  const faces = catalog.cards.slice(1)
+    .sort((a, b) => rank(a) - rank(b) || cardName(a).localeCompare(cardName(b)))
+    .map(name => ({name, node: cardFace(name, false, {onclick: () => add(name)})}));
+  grid.append(...faces.map(f => f.node));
+  const filter = () => {
+    const query = search.value.trim().toLowerCase(), colors = COLORS[color.value];
+    for (const f of faces) {
+      const art = catalog.card_art[f.name];
+      f.node.hidden = !cardName(f.name).toLowerCase().includes(query) || Boolean(colors && art && !colors.includes(art.color));
+    }
+  };
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', e => {
+    const first = faces.find(f => !f.node.hidden);
+    if (e.key === 'Enter' && first) add(first.name);
+  });
+  color.addEventListener('change', filter);
+  upgraded.addEventListener('change', () => grid.classList.toggle('upgraded', upgraded.checked));
+  filter();
+  return h('div', {class: 'picker'}, h('h3', {}, 'Add card ', h('span', {class: 'muted'}, 'click to add')),
+    h('div', {class: 'row'}, search),
+    h('div', {class: 'row'}, color, h('label', {style: 'display:flex;gap:4px;align-items:center'}, upgraded, 'upgraded')),
+    grid);
+}
+
 function renderList() {
   $('fights').replaceChildren(...doc.fights.map((f, i) => h('li', {
     class: [i === selected ? 'selected' : '', f.problems.length ? 'invalid' : ''].join(' '),
@@ -211,24 +276,20 @@ function renderFight(f) {
       h('input', {type: 'number', min: 0, max: 5, value: s.potion_capacity, style: 'width:60px',
                   onchange: e => edit('set_potion_capacity', {capacity: +e.target.value})})));
 
-  const upgraded = h('input', {type: 'checkbox'});
-  const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck', h('span', {}, s.deck.length)),
-    h('div', {class: 'deck'}, s.deck.map((c, i) => {
-      const name = catalog.cards[c.id] ?? '?', bottled = s.bottled.includes(i);
-      return h('div', {class: `playing-card${c.upgraded ? ' upgraded' : ''}${bottled ? ' bottled' : ''}`,
-                       dataset: {kind: catalog.card_kinds[name] ?? ''}, title: name},
-        h('div', {class: 'art'}, name in catalog.card_kinds ? h('img', {src: `/art/cards/${name}.png`, alt: '', loading: 'lazy'}) : null),
-        h('div', {class: 'name'}, pretty(name) + (c.upgraded ? '+' : '')),
-        h('div', {class: 'controls'},
-          h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, title: 'upgrade',
-                       onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
-          h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, title: 'bottled',
-                       onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
-          c.misc ? h('span', {class: 'muted', title: 'misc'}, c.misc) : null,
-          h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_card', {index: i})}, '×')));
-    })),
-    picker('card-names', catalog.cards, 'add card…', id => edit('add_card', {id, upgraded: upgraded.checked}),
-           [h('label', {style: 'display:flex;gap:4px;align-items:center'}, upgraded, 'upgraded')]));
+  const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck'),
+    h('div', {class: 'deck-editor'}, cardPicker,
+      h('div', {}, h('h3', {}, 'Current deck ', h('span', {class: 'muted'}, `${s.deck.length} cards`)),
+        h('div', {class: 'deck'}, s.deck.map((c, i) => {
+          const bottled = s.bottled.includes(i);
+          return cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {class: bottled ? 'bottled' : ''},
+            h('div', {class: 'controls'},
+              h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, title: 'upgrade',
+                           onclick: () => edit('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc})}, '+'),
+              h('button', {class: `toggle bottle${bottled ? ' on' : ''}`, title: 'bottled',
+                           onclick: () => edit('set_bottled', {index: i, bottled: !bottled})}, 'B'),
+              c.misc ? h('span', {class: 'muted', title: 'misc'}, c.misc) : null,
+              h('button', {class: 'x', title: 'remove', onclick: () => edit('remove_card', {index: i})}, '×')));
+        })))));
 
   const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'start JSON'),
     h('pre', {}, JSON.stringify(s, null, 1)));
@@ -241,7 +302,9 @@ function render() {
   status(doc.dirty ? 'unsaved changes' : (doc.path ? 'saved' : ''));
   renderList();
   const f = doc.fights[selected];
-  $('fight').replaceChildren(...(f ? renderFight(f) : [h('div', {class: 'empty'}, 'No fights in this file.')]));
+  const grid = cardPicker.querySelector('.picker-grid'), scroll = grid.scrollTop;
+  $('fight').replaceChildren(...(f ? absent(renderFight(f)) : [h('div', {class: 'empty'}, 'No fights in this file.')]));
+  grid.scrollTop = scroll;
 }
 
 async function save() {
@@ -268,7 +331,7 @@ window.addEventListener('beforeunload', e => doc?.dirty && e.preventDefault());
 
 (async () => {
   catalog = await call('/api/catalog');
-  $('card-names').replaceChildren(...catalog.cards.slice(1).map(n => h('option', {value: pretty(n)})));
+  cardPicker = buildCardPicker();
   $('relic-names').replaceChildren(...catalog.relics.map(n => h('option', {value: pretty(n)})));
   doc = await call('/api/document');
   render();

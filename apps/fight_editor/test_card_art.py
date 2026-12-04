@@ -11,7 +11,7 @@ from .server import GAME_JAR
 class Coverage(unittest.TestCase):
     def test_every_card_has_a_png_portrait(self):
         art = CardArt(GAME_JAR)
-        self.assertEqual(set(art.kinds()), set(CARDS[1:]))
+        self.assertEqual(set(art.labels()), set(CARDS[1:]))
         self.assertTrue(all(art.png(card).startswith(b'\x89PNG') for card in CARDS[1:]))
 
 

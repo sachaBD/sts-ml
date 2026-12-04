@@ -38,7 +38,7 @@ def view(doc):
 
 
 def handler(doc, art):
-    catalog = dict(CATALOG, card_kinds=art.kinds() if art else {})
+    catalog = dict(CATALOG, card_art=art.labels() if art else {})
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -47,7 +47,7 @@ def handler(doc, art):
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
             elif self.path == '/api/catalog':
                 self.json(200, catalog)
-            elif art and card in catalog['card_kinds']:
+            elif art and card in catalog['card_art']:
                 self.reply(200, art.png(card), 'image/png', cache='max-age=86400')
             elif self.path == '/api/document':
                 self.json(200, view(doc))

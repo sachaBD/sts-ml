@@ -36,9 +36,10 @@ class CardArt:
             if len(found) == 1:
                 self.members[card] = found[0]
 
-    def kinds(self):
-        """Each card with a portrait, and its kind (attack, skill, power, curse or status)."""
-        return {card: member.split('/')[-2] for card, member in self.members.items()}
+    def labels(self):
+        """Each card with a portrait, with its color (red, green, blue, purple, colorless, curse or status) and its
+        kind (attack, skill, power, curse or status)."""
+        return {card: dict(color=member.split('/')[2], kind=member.split('/')[-2]) for card, member in self.members.items()}
 
     def png(self, card):
         return self.jar.read(self.members[card])
