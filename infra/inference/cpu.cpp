@@ -1,29 +1,47 @@
 // Dynamic ONNX Runtime sessions on the CPU or CUDA: any batch and token count, one intra-op thread per lane.
+// A CUDA session owns one fixed arena block and runs only the lanes whose largest calls fit in it together.
 #include "infra/inference/backend.hpp"
+#include <cuda_runtime.h>
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace stsrl::infra {
 namespace {
 // B*T*T attention cells per call: one unusually long row must not pad a whole batch to its length.
 constexpr std::size_t attention_cells = 2048 * 64 * 64;
+constexpr std::size_t cuda_headroom = std::size_t{1536} << 20;
+constexpr std::size_t mib = std::size_t{1} << 20;
+
+std::size_t stat(const Ort::Allocator& arena, const char* key) {
+    const auto stats = arena.GetStats();
+    const char* value = stats.GetValue(key);
+    if (!value) throw std::runtime_error{std::string{"cuda arena reports no "} + key};
+    return std::stoull(value);
+}
 
 class DynamicBackend final : public Backend {
 public:
-    DynamicBackend(const std::filesystem::path& onnx, int lanes, int batch, bool cuda)
-        : lanes_{lanes}, batch_{batch}, cuda_{cuda} {
+    DynamicBackend(const std::filesystem::path& onnx, int lanes, int batch, std::optional<std::size_t> cuda_memory)
+        : lanes_{lanes}, batch_{batch}, cuda_{cuda_memory.has_value()} {
         if (lanes < 1 || batch < 1) throw std::invalid_argument{"dynamic backend: positive lanes and batch required"};
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        Ort::ArenaCfg arena{nullptr};
         if (cuda_) {
+            arena = Ort::ArenaCfg{{{"max_mem", *cuda_memory}, {"initial_chunk_size_bytes", *cuda_memory},
+                                   {"arena_extend_strategy", 1}}};
             OrtCUDAProviderOptions provider;
             provider.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
+            provider.default_memory_arena_cfg = arena;
             options.AppendExecutionProvider_CUDA(provider);
         }
         session_ = Ort::Session{env_, onnx.c_str(), options};
@@ -36,6 +54,7 @@ public:
             if (name == "thinking") thinking_ = add_output("thinking");
             if (name == "outcome") outcome_ = add_output("outcome");
         }
+        if (cuda_) fit_lanes(onnx, *cuda_memory);
     }
 
     std::string name() const override { return cuda_ ? "cuda" : "cpu"; }
@@ -69,6 +88,23 @@ public:
     }
 
 private:
+    // Batches hold at most batch_ rows of B*T*T <= attention_cells, so every term of a call's memory
+    // (per row, per token, per attention cell) peaks at batch_ rows of the longest length that fits.
+    void fit_lanes(const std::filesystem::path& onnx, std::size_t memory) {
+        const Ort::MemoryInfo device{"Cuda", OrtArenaAllocator, 0, OrtMemTypeDefault};
+        const Ort::Allocator arena{session_, device};
+        const auto resident = stat(arena, "InUse");
+        const int length = int(std::sqrt(double(attention_cells) / batch_));
+        const Tokens row{std::vector<float>(std::size_t(length) * width_, 1.f), length, 1};
+        run(std::vector<const Tokens*>(std::size_t(batch_), &row));
+        const auto call = stat(arena, "MaxInUse") - resident;
+        const int fit = memory > resident ? int(std::min<std::size_t>((memory - resident) / call, lanes_)) : 0;
+        std::fprintf(stderr, "cuda %s: %zu MiB resident, %zu MiB per %dx%d call, %d of %d lanes in %zu MiB\n",
+                     onnx.parent_path().filename().c_str(), resident / mib, call / mib, batch_, length, fit, lanes_, memory / mib);
+        if (fit < 1) throw std::runtime_error{"cuda " + onnx.string() + ": one call does not fit its memory"};
+        lanes_ = fit;
+    }
+
     std::size_t add_output(const char* name) {
         outputs_.push_back(name);
         return outputs_.size() - 1;
@@ -122,7 +158,8 @@ private:
 
     Ort::Env env_{ORT_LOGGING_LEVEL_WARNING, "infra-cpu"};
     Ort::Session session_{nullptr};  // Run is safe to call concurrently, so lanes share it
-    const int lanes_, batch_;
+    int lanes_;
+    const int batch_;
     const bool cuda_;
     int width_ = 0;
     std::vector<const char*> outputs_{"value", "logits"};
@@ -131,10 +168,18 @@ private:
 }  // namespace
 
 std::unique_ptr<Backend> cpu_backend(const std::filesystem::path& onnx, int lanes, int batch) {
-    return std::make_unique<DynamicBackend>(onnx, lanes, batch, false);
+    return std::make_unique<DynamicBackend>(onnx, lanes, batch, std::nullopt);
 }
 
-std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch) {
-    return std::make_unique<DynamicBackend>(onnx, lanes, batch, true);
+std::unique_ptr<Backend> cuda_backend(const std::filesystem::path& onnx, int lanes, int batch, std::size_t memory) {
+    return std::make_unique<DynamicBackend>(onnx, lanes, batch, memory);
+}
+
+std::size_t cuda_arena_budget() {
+    std::size_t free = 0, total = 0;
+    if (const auto e = cudaMemGetInfo(&free, &total); e != cudaSuccess)
+        throw std::runtime_error{std::string{"CUDA: "} + cudaGetErrorString(e)};
+    if (free <= cuda_headroom) throw std::runtime_error{"CUDA: no device memory free beyond the headroom"};
+    return free - cuda_headroom;
 }
 }  // namespace stsrl::infra

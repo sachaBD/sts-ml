@@ -352,10 +352,13 @@ int main(int argc, char** argv) try {
             jobs.push_back(std::move(job));
         }
     const auto mode = cpu ? nn::Backends::cpu : cuda ? nn::Backends::cuda : nn::Backends::all;
-    auto combat_net = nn::load_network(combat, mode);
+    // The combat and macro CUDA sessions split the device evenly.
+    const std::size_t share = cuda ? infra::cuda_arena_budget() / (heuristic ? 1 : 2) : 0;
+    auto combat_net = nn::load_network(combat, mode, share);
     std::vector<infra::Backend*> backends;
     for (auto& backend : combat_net.backends) backends.push_back(backend.get());
-    auto macro_net = heuristic ? std::vector<std::unique_ptr<infra::Backend>>{} : nn::load_backends(macro, macro_width, mode);
+    auto macro_net = heuristic ? std::vector<std::unique_ptr<infra::Backend>>{}
+                               : nn::load_backends(macro, macro_width, mode, share);
     std::vector<std::unique_ptr<MacroBackend>> macro_backends;
     for (auto& backend : macro_net) {
         macro_backends.push_back(std::make_unique<MacroBackend>(*backend));

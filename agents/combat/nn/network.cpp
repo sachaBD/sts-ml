@@ -22,7 +22,9 @@ toml::table read_manifest(const std::filesystem::path& models) {
 
 std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models,
                                                          const toml::table& manifest,
-                                                         int width, Backends backends) {
+                                                         int width, Backends backends, std::size_t cuda_memory) {
+    if ((backends == Backends::cuda) != (cuda_memory > 0))
+        throw std::invalid_argument{"CUDA arena memory is required with, and only with, CUDA backends"};
     std::vector<std::unique_ptr<infra::Backend>> network;
     const auto& deployments = array(manifest["deployments"], "deployments");
     if (deployments.empty() && backends == Backends::all) throw std::invalid_argument{"network.toml has no deployments"};
@@ -38,7 +40,7 @@ std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem
     const auto file = models / required<std::string>(cpu["file"], "cpu file");
     const auto lanes = required<int>(cpu["lanes"], "cpu lanes");
     const auto batch = required<int>(cpu["batch"], "cpu batch");
-    network.push_back(backends == Backends::cuda ? infra::cuda_backend(file, lanes, batch)
+    network.push_back(backends == Backends::cuda ? infra::cuda_backend(file, lanes, batch, cuda_memory)
                                                 : infra::cpu_backend(file, lanes, batch));
     for (const auto& backend : network)
         if (backend->width() != width) throw std::invalid_argument{backend->name() + " model token width does not match the encoder"};
@@ -48,13 +50,13 @@ std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem
 }  // namespace
 
 std::vector<std::unique_ptr<infra::Backend>> load_backends(const std::filesystem::path& models,
-                                                         int width, Backends backends) {
-    return load_backends(models, read_manifest(models), width, backends);
+                                                         int width, Backends backends, std::size_t cuda_memory) {
+    return load_backends(models, read_manifest(models), width, backends, cuda_memory);
 }
 
-Network load_network(const std::filesystem::path& models, Backends backends) {
+Network load_network(const std::filesystem::path& models, Backends backends, std::size_t cuda_memory) {
     const auto manifest = read_manifest(models);
     const auto encoding = encoding_from_name(required<std::string>(manifest["encoding"], "encoding"));
-    return {encoding, load_backends(models, manifest, width, backends)};
+    return {encoding, load_backends(models, manifest, width, backends, cuda_memory)};
 }
 }  // namespace stsrl::nn

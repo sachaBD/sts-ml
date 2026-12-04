@@ -7,7 +7,7 @@ printf '%s\n' '{"seed":17}' '{"seed":27}' |
   build/main/apps/run_rl/run_play --cpu --combat path/to/combat-export --heuristic --telemetry run.jsonl
 ```
 
-The combat export is a model directory with a `network.toml` manifest. Combat always uses greedy action selection. Pass a macro export directory with `--macro` to use its policy in place of the heuristic. Use `--deck-tokens` with a macro export trained with deck tokens. `--sample-macro` samples macro actions with the job's `policy_seed`. `--record-strategy` includes macro observations, actions, behavior log probabilities, values, and a replayable action prefix. Pass `--cpu` for CPU-compatible FP32 ONNX exports with no fixed GPU deployments, or `--cuda` to serve the same exports from ONNX Runtime CUDA sessions.
+The combat export is a model directory with a `network.toml` manifest. Combat always uses greedy action selection. Pass a macro export directory with `--macro` to use its policy in place of the heuristic. Use `--deck-tokens` with a macro export trained with deck tokens. `--sample-macro` samples macro actions with the job's `policy_seed`. `--record-strategy` includes macro observations, actions, behavior log probabilities, values, and a replayable action prefix. Pass `--cpu` for CPU-compatible FP32 ONNX exports with no fixed GPU deployments, or `--cuda` to serve the same exports from ONNX Runtime CUDA sessions. Under `--cuda` the combat and macro sessions each get half of the device's free memory, less headroom, as one fixed arena; each runs only as many lanes as its largest batch fits in that arena, and prints the fit at startup.
 
 ## Macro expert iteration
 
