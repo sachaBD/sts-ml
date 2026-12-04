@@ -13,16 +13,19 @@ import torch
 
 from agents.combat.nn.model import ModelSpec, build_model
 from agents.combat.nn.pytorch_to_onnx import CPU_MODEL, MANIFEST, DeploymentReadout
+from agents.overworld.outcome import OutcomeHeads
 from agents.overworld.policy import RunPolicy, imitation_loss
+from .targets import Objective, value_targets
 
 
 class MacroReadout(torch.nn.Module):
-    def __init__(self, policy):
+    def __init__(self, policy, success_weight=None):
         super().__init__()
         self.policy = policy
+        self.success_weight = success_weight
 
     def forward(self, tokens):
-        return self.policy.readout(tokens)
+        return self.policy.readout(tokens, self.success_weight)
 
 
 def export_cpu(directory, model, readout, outputs, lanes):
@@ -34,20 +37,24 @@ def export_cpu(directory, model, readout, outputs, lanes):
     (directory / MANIFEST).write_text(tomli_w.dumps(manifest))
 
 
-def monte_carlo(result):
+def monte_carlo(result, objective=None):
     value = 0.
     for row in reversed(result['strategy']):
         value = row['reward'] + result['discount'] * value
         row['return'] = value
+        if objective is not None:
+            row['value_targets'] = value_targets(result, row['floor'], objective)
     return result['strategy']
 
 
-def collect(args, directory, combat, macro, settings, seeds, rng):
+def collect(args, directory, combat, macro, settings, seeds, rng, success_weight):
     commands = [str(args.worker), '--cpu', '--combat', str(combat), '--macro', str(macro),
                 '--parallel', str(args.parallel), '--record-strategy',
                 '--progress-reward', str(settings['progress_reward']),
                 '--search-budget', str(args.budget), '--search-noise', '1',
                 '--telemetry', str(directory / 'telemetry.jsonl')]
+    if success_weight is not None:
+        commands.extend(('--outcome-success-weight', str(success_weight)))
     for name in ('deck_tokens', 'route_prior', 'act3_goal', 'flat_act_clear_reward'):
         if settings.get(name):
             commands.append('--' + name.replace('_', '-'))
@@ -64,11 +71,23 @@ def train(args):
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
     source = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
-    settings = source['settings']
+    settings = dict(source['settings'])
     if not (settings.get('progress_credit') and settings.get('act_clear_credit')):
         raise ValueError('warm-start requires an act-clear checkpoint with a matching return convention')
-    policy = RunPolicy(source['state_width'], deck_tokens=settings.get('deck_tokens', False)).to(device)
+    objective = Objective.ACT3 if settings.get('act3_goal') else Objective.HEART
+    had_outcome = settings.get('outcome_heads', False)
+    had_soft = settings.get('soft_policy', False)
+    policy = RunPolicy(source['state_width'], deck_tokens=settings.get('deck_tokens', False),
+                       outcome_last_floor=objective.last_floor if had_outcome else None, soft_policy=had_soft)
     policy.load_state_dict(source['strategic'])
+    if args.outcome_heads and not had_outcome:
+        policy.outcome_heads = OutcomeHeads(policy.actor.in_features, objective.last_floor)
+    if args.soft_policy and not had_soft:
+        policy.soft_actor = torch.nn.Linear(policy.actor.in_features, 1)
+    settings.update(outcome_heads=policy.outcome_heads is not None, soft_policy=policy.soft_actor is not None)
+    if args.success_weight and not settings['outcome_heads']:
+        raise ValueError('--success-weight requires outcome heads')
+    policy.to(device)
     optimizer = torch.optim.AdamW(policy.parameters(), lr=args.lr)
     spec_fields = dict(source['combat']['spec'])
     version = spec_fields.pop('encoding_version', None)
@@ -87,12 +106,14 @@ def train(args):
         directory = args.out / f'round-{round_index + 1:04d}'
         directory.mkdir()
         macro = deepcopy(policy).cpu().eval()
-        export_cpu(directory / 'teacher', macro, MacroReadout(macro), ['value', 'logits'], args.lanes)
+        use_outcome = settings['outcome_heads'] and (had_outcome or round_index > 0)
+        success_weight = args.success_weight if use_outcome else None
+        export_cpu(directory / 'teacher', macro, MacroReadout(macro, success_weight), ['value', 'logits'], args.lanes)
         del macro
         start_seed = args.seed + round_index * args.episodes
         results = collect(args, directory, combat_export, directory / 'teacher', settings,
-                          range(start_seed, start_seed + args.episodes), rng)
-        rows = [row for result in results for row in monte_carlo(result)]
+                          range(start_seed, start_seed + args.episodes), rng, success_weight)
+        rows = [row for result in results for row in monte_carlo(result, objective if settings['outcome_heads'] else None)]
         losses = []
         for _ in range(args.epochs):
             rng.shuffle(rows)
@@ -109,7 +130,8 @@ def train(args):
         torch.save(dict(settings=settings, state_width=source['state_width'], strategic=policy.state_dict(),
                         combat={'spec': source['combat']['spec'], 'net': combat.state_dict()}), directory / 'trained.pt')
         report = dict(round=round_index + 1, runs=len(results), rows=len(rows), seconds=monotonic() - began,
-                      loss=sum(loss * n for loss, n in losses) / sum(n for _, n in losses))
+                      loss=sum(loss * n for loss, n in losses) / sum(n for _, n in losses),
+                      outcome_search=use_outcome, success_weight=success_weight)
         keys = ('macro_inferences', 'combat_inferences', 'search_macro_inferences', 'search_combat_inferences')
         report.update({key: sum(r[key] for r in results) for key in keys})
         print(json.dumps(report), flush=True)
@@ -125,12 +147,17 @@ def main():
     parser.add_argument('--seed', required=True, type=int, help='first fresh run seed')
     for name, default in dict(episodes=32, rounds=1, parallel=16, lanes=4, epochs=2, budget=16, batch_size=128).items():
         parser.add_argument('--' + name.replace('_', '-'), type=int, default=default)
+    parser.add_argument('--outcome-heads', action='store_true')
+    parser.add_argument('--soft-policy', action='store_true')
+    parser.add_argument('--success-weight', type=float, default=0.)
     parser.add_argument('--lr', type=float, default=1e-4)
     args = parser.parse_args()
     if min(args.episodes, args.rounds, args.parallel, args.lanes, args.epochs, args.budget, args.batch_size) < 1:
         parser.error('episode, round, parallel, lane, epoch, budget and batch counts must be positive')
     if not 0 <= args.seed <= (1 << 64) - args.episodes * args.rounds:
         parser.error('run seeds must fit in 64 bits')
+    if not 0 <= args.success_weight <= 1:
+        parser.error('--success-weight must be in [0, 1]')
     train(args)
 
 

@@ -4,6 +4,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from .outcome import OutcomeHeads, soft_policy_loss
+
 WIDTH = 65
 
 
@@ -11,7 +13,7 @@ class RunPolicy(nn.Module):
     encoding = 'overworld'
     state_features_per_token = WIDTH - 1
 
-    def __init__(self, state_width, hidden=256, layers=8, heads=8, feed_forward=1792, *, deck_tokens=False):
+    def __init__(self, state_width, hidden=256, layers=8, heads=8, feed_forward=1792, *, deck_tokens=False, outcome_last_floor=None, soft_policy=False):
         super().__init__()
         width = self.state_features_per_token
         self.deck_tokens = deck_tokens
@@ -31,6 +33,8 @@ class RunPolicy(nn.Module):
         self.norm = nn.LayerNorm(hidden)
         self.actor = nn.Linear(hidden, 1)
         self.critic = nn.Linear(hidden, 1)
+        self.outcome_heads = None if outcome_last_floor is None else OutcomeHeads(hidden, outcome_last_floor)
+        self.soft_actor = nn.Linear(hidden, 1) if soft_policy else None
         nn.init.zeros_(self.actor.weight)
         nn.init.zeros_(self.actor.bias)
 
@@ -44,30 +48,39 @@ class RunPolicy(nn.Module):
             tokens[:, self.state_tokens, 0] = 3
         return tokens
 
-    def readout(self, tokens):
+    def readout(self, tokens, success_weight=None):
         state = tokens[:, :self.state_tokens, 1:]
         options = tokens[:, self.state_tokens:, :]
         mask = options[..., 0] == 2
         actions = options[..., 1:7]
         preferred = options[..., 7]
         cards = options[..., 0] == 3 if self.deck_tokens else None
-        logits, value = self.score(state, actions, mask, preferred, cards)
+        logits, summary, _ = self.features(state, actions, mask, preferred, cards)
+        value = (self.critic(summary).squeeze(-1).float() if success_weight is None
+                 else self.outcome_heads.utility(summary, success_weight))
         return value, torch.nn.functional.pad(logits, (self.state_tokens, 0))
 
-    def forward(self, state, actions, mask, preferred, deck=None, deck_mask=None):
+    def forward(self, state, actions, mask, preferred, deck=None, deck_mask=None, *, training_heads=False):
         width = self.state_features_per_token
         state = torch.nn.functional.pad(state, (0, self.state_tokens * width - state.shape[1]))
         state = state.reshape(len(state), self.state_tokens, width)
         bias = torch.zeros_like(actions[..., 0]).scatter(1, preferred[:, None], 1.)
-        if deck is None:
-            return self.score(state, actions, mask, bias)
-        cards = torch.nn.functional.pad(deck_mask, (0, actions.shape[1]))
-        visible_actions = torch.nn.functional.pad(mask, (deck.shape[1], 0))
-        bias = torch.nn.functional.pad(bias, (deck.shape[1], 0))
-        logits, value = self.score(state, torch.cat((deck, actions), dim=1), visible_actions, bias, cards)
-        return logits[:, deck.shape[1]:], value
+        deck_count = 0 if deck is None else deck.shape[1]
+        cards = None
+        if deck is not None:
+            cards = torch.nn.functional.pad(deck_mask, (0, actions.shape[1]))
+            actions = torch.cat((deck, actions), dim=1)
+            mask = torch.nn.functional.pad(mask, (deck_count, 0))
+            bias = torch.nn.functional.pad(bias, (deck_count, 0))
+        logits, summary, action_hidden = self.features(state, actions, mask, bias, cards)
+        value = self.critic(summary).squeeze(-1).float()
+        logits = logits[:, deck_count:]
+        if not training_heads:
+            return logits, value
+        soft = None if self.soft_actor is None else self.soft_actor(action_hidden[:, deck_count:]).squeeze(-1).float()
+        return logits, value, summary, soft
 
-    def score(self, state, actions, mask, preferred, cards=None):
+    def features(self, state, actions, mask, preferred, cards):
         state = self.state_numeric(state) + self.state_position
         item = self.item(actions[..., 1].long())
         action = self.category(actions[..., 0].long()) + item + self.action_numeric(actions[..., 2:])
@@ -78,8 +91,9 @@ class RunPolicy(nn.Module):
                                           (self.state_tokens + 1, 0), value=True)
         data = torch.cat((self.summary.expand(state.shape[0], -1, -1), state, action), dim=1)
         hidden = self.norm(self.encoder(data, src_key_padding_mask=~visible))
-        logits = self.actor(hidden[:, self.state_tokens + 1:]).squeeze(-1).float() + 3.0 * preferred
-        return logits.masked_fill(~mask, -1e8), self.critic(hidden[:, 0]).squeeze(-1).float()
+        action_hidden = hidden[:, self.state_tokens + 1:]
+        logits = self.actor(action_hidden).squeeze(-1).float() + 3.0 * preferred
+        return logits.masked_fill(~mask, -1e8), hidden[:, 0], action_hidden
 
 
 def batch_options(observations, device):
@@ -108,9 +122,15 @@ def imitation_loss(policy, rows, device):
     observations = [(row['state'], row['actions'], row['preferred']) for row in rows]
     if policy.deck_tokens:
         observations = [(*obs, row['deck']) for obs, row in zip(observations, rows)]
-    logits, value = policy(*batch_options(observations, device))
+    batch = batch_options(observations, device)
+    logits, value, summary, soft = policy(*batch, training_heads=True)
     target = torch.zeros_like(logits)
     for i, row in enumerate(rows):
         target[i, :len(row['actions'])] = torch.as_tensor(row['search_policy'], device=device)
     returns = torch.tensor([row['return'] for row in rows], device=device)
-    return -(target * logits.log_softmax(-1)).sum(-1).mean() + .5 * (returns - value).square().mean()
+    loss = -(target * logits.log_softmax(-1)).sum(-1).mean() + .5 * (returns - value).square().mean()
+    if policy.outcome_heads is not None:
+        loss = loss + policy.outcome_heads.loss(summary, [row['value_targets'] for row in rows])
+    if soft is not None:
+        loss = loss + soft_policy_loss(soft, target, batch[2])
+    return loss

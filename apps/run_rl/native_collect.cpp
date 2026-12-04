@@ -64,11 +64,25 @@ private:
 struct Objective {
     bool act3_goal = false;
     double progress = .00025;
+    double success_weight = -1.;
     std::vector<double> clear{0., 1. / 900, 30. / 900, 1.};
+
+    bool uses_outcome() const { return success_weight >= 0.; }
 
     bool terminal(const run::Run& run) const { return run.ended() || (act3_goal && run.cleared_act() == 3); }
     double score(const run::Run& run) const {
         return clear.at(run.cleared_act()) + progress * std::min(56, run.state().floorNum) / 56;
+    }
+    double terminal_utility(const run::Run& run) const {
+        const auto clear_floor = run.act3_clear_floor();
+        const bool success = act3_goal ? clear_floor.has_value() : run.won();
+        const int horizon = act3_goal ? 51 : 56;
+        const int floor = act3_goal && clear_floor ? *clear_floor : run.state().floorNum;
+        const auto& ends = run.floor_ends();
+        const auto boundary = std::ranges::find(ends, floor, &run::FloorEnd::floor);
+        const double hp = boundary == ends.end() ? 0. : std::min(boundary->hp, 100) / 100.;
+        const double progress_and_hp = (std::min(floor, horizon) / double(horizon) + .1 * hp) / 1.1;
+        return (1 - success_weight) * progress_and_hp + success_weight * success;
     }
 };
 
@@ -109,7 +123,7 @@ public:
                 }
                 while (simulation_->take_combat_end()) {}
                 if (settings_.objective.terminal(*simulation_)) {
-                    backup(0.);
+                    backup(settings_.objective.uses_outcome() ? settings_.objective.terminal_utility(*simulation_) : 0.);
                     continue;
                 }
                 if (simulation_->combat()) return combat_request(*simulation_, Request::simulation_combat);
@@ -208,8 +222,9 @@ private:
     }
 
     void backup(double value) {
-        search_->observe(simulated_action_, settings_.objective.score(*simulation_) - root_score_
-                                             + settings_.discount * value);
+        if (!settings_.objective.uses_outcome())
+            value = settings_.objective.score(*simulation_) - root_score_ + settings_.discount * value;
+        search_->observe(simulated_action_, value);
         simulation_.reset();
     }
 
@@ -272,6 +287,7 @@ int main(int argc, char** argv) try {
     app.add_option("--search-value-scale", value_scale)->check(CLI::PositiveNumber);
     app.add_option("--discount", discount)->check(CLI::Range(0., 1.));
     app.add_option("--progress-reward", objective.progress)->check(CLI::NonNegativeNumber);
+    app.add_option("--outcome-success-weight", objective.success_weight)->check(CLI::Range(0., 1.));
     bool flat = false;
     app.add_flag("--flat-act-clear-reward", flat);
     app.add_flag("--act3-goal", objective.act3_goal);
@@ -282,6 +298,8 @@ int main(int argc, char** argv) try {
 
     if (budget && (heuristic || sample_macro))
         throw std::invalid_argument("search requires --macro and replaces --sample-macro");
+    if (objective.uses_outcome() && !budget)
+        throw std::invalid_argument("--outcome-success-weight requires --search-budget");
     if (noise && !budget) throw std::invalid_argument("--search-noise requires --search-budget");
     if (flat) objective.clear = {0., .1, .3, 1.};
     std::vector<Json> jobs;
