@@ -30,11 +30,18 @@ sts::GameContext game(const Json& s) {
         gc.curMapNodeX = -7;  // no map node: never the burning elite
         gc.curMapNodeY = -7;
     }
+    restore_player(gc, s);
+    restore(gc.miscRng, s.at("misc_rng"));
+    restore(gc.potionRng, s.at("potion_rng"));
+    gc.screenState = sts::ScreenState::BATTLE;
+    return gc;
+}
+}  // namespace
+
+void restore_player(sts::GameContext& gc, const nlohmann::json& s) {
     gc.curHp = s.at("hp");
     gc.maxHp = s.at("max_hp");
     gc.gold = s.at("gold");
-    restore(gc.miscRng, s.at("misc_rng"));
-    restore(gc.potionRng, s.at("potion_rng"));
     gc.potionCapacity = s.at("potion_capacity");
     std::fill(gc.potions.begin(), gc.potions.end(), sts::Potion::EMPTY_POTION_SLOT);
     gc.potionCount = 0;
@@ -56,10 +63,7 @@ sts::GameContext game(const Json& s) {
     const auto& bottled = s.at("bottled");
     if (bottled.size() != 3) throw std::invalid_argument{"fight start: bottled"};
     for (int i = 0; i < 3; ++i) gc.deck.bottleIdxs[i] = bottled[i].get<int>();
-    gc.screenState = sts::ScreenState::BATTLE;
-    return gc;
 }
-}  // namespace
 
 sts::BattleContext start_battle(const Json& start) {
     sts::BattleContext bc;

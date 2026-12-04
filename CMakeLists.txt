@@ -21,7 +21,58 @@ endif()
 
 # The simulator: the sibling ../lightspeed checkout.
 set(STS_LIGHTSPEED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lightspeed" CACHE PATH "sts_lightspeed checkout")
-add_subdirectory("${STS_LIGHTSPEED_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sts_lightspeed")
+# Patch the pinned simulator in the build tree. Actors share the library,
+# and full runs can exhaust relic pools or reach the fixed deck capacity.
+set(STSRL_LIGHTSPEED_SOURCE "${STS_LIGHTSPEED_DIR}")
+set(STSRL_BATTLE_HEADER "include/combat/BattleContext.h")
+set(STSRL_GAME_SOURCE "src/game/GameContext.cpp")
+set(STSRL_DECK_SOURCE "src/game/Deck.cpp")
+file(READ "${STS_LIGHTSPEED_DIR}/${STSRL_BATTLE_HEADER}" STSRL_BATTLE_TEXT)
+file(READ "${STS_LIGHTSPEED_DIR}/${STSRL_GAME_SOURCE}" STSRL_GAME_TEXT)
+file(READ "${STS_LIGHTSPEED_DIR}/${STSRL_DECK_SOURCE}" STSRL_DECK_TEXT)
+string(REPLACE "inline static int sum = 0;" "inline static thread_local int sum = 0;"
+       STSRL_BATTLE_PATCHED "${STSRL_BATTLE_TEXT}")
+set(STSRL_GAME_PATCHED "${STSRL_GAME_TEXT}")
+if(STSRL_GAME_TEXT MATCHES "std::vector<RelicId> [*]vec;")
+    string(REPLACE "std::vector<RelicId> *vec;" "std::vector<RelicId> *vec = nullptr;"
+           STSRL_GAME_PATCHED "${STSRL_GAME_PATCHED}")
+    string(REPLACE "    if (fromFront) {
+        retVal = vec->front();"
+           "    if (!vec) return retVal;
+    if (fromFront) {
+        retVal = vec->front();"
+           STSRL_GAME_PATCHED "${STSRL_GAME_PATCHED}")
+endif()
+string(REPLACE "void Deck::obtain(GameContext &gc, Card card, int count) {
+    const auto type = card.getType();"
+       "void Deck::obtain(GameContext &gc, Card card, int count) {
+    if (count > MAX_SIZE - size()) throw std::length_error(\"LightSpeed deck capacity exceeded\");
+    const auto type = card.getType();"
+       STSRL_DECK_PATCHED "${STSRL_DECK_TEXT}")
+if(NOT STSRL_DECK_TEXT STREQUAL STSRL_DECK_PATCHED)
+    string(PREPEND STSRL_DECK_PATCHED "#include <stdexcept>
+")
+endif()
+if(NOT STSRL_BATTLE_TEXT STREQUAL STSRL_BATTLE_PATCHED OR NOT STSRL_GAME_TEXT STREQUAL STSRL_GAME_PATCHED
+   OR NOT STSRL_DECK_TEXT STREQUAL STSRL_DECK_PATCHED)
+    set(STSRL_LIGHTSPEED_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/lightspeed-threaded")
+    file(COPY "${STS_LIGHTSPEED_DIR}/src" "${STS_LIGHTSPEED_DIR}/include" "${STS_LIGHTSPEED_DIR}/json"
+              "${STS_LIGHTSPEED_DIR}/tests" "${STS_LIGHTSPEED_DIR}/CMakeLists.txt"
+         DESTINATION "${STSRL_LIGHTSPEED_SOURCE}"
+         PATTERN "BattleContext.h" EXCLUDE PATTERN "GameContext.cpp" EXCLUDE PATTERN "Deck.cpp" EXCLUDE)
+    file(CONFIGURE OUTPUT "${STSRL_LIGHTSPEED_SOURCE}/${STSRL_BATTLE_HEADER}"
+         CONTENT "${STSRL_BATTLE_PATCHED}" @ONLY)
+    file(CONFIGURE OUTPUT "${STSRL_LIGHTSPEED_SOURCE}/${STSRL_GAME_SOURCE}"
+         CONTENT "${STSRL_GAME_PATCHED}" @ONLY)
+    file(CONFIGURE OUTPUT "${STSRL_LIGHTSPEED_SOURCE}/${STSRL_DECK_SOURCE}"
+         CONTENT "${STSRL_DECK_PATCHED}" @ONLY)
+    file(GLOB_RECURSE STSRL_LIGHTSPEED_FILES CONFIGURE_DEPENDS
+         "${STS_LIGHTSPEED_DIR}/src/*" "${STS_LIGHTSPEED_DIR}/include/*" "${STS_LIGHTSPEED_DIR}/json/*"
+         "${STS_LIGHTSPEED_DIR}/tests/*")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 "${STSRL_LIGHTSPEED_FILES}" "${STS_LIGHTSPEED_DIR}/CMakeLists.txt")
+endif()
+add_subdirectory("${STSRL_LIGHTSPEED_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/sts_lightspeed")
 
 # The rules of a fight as a player sees them, and building a fight from its saved start.
 add_library(combat_environment STATIC environments/combat/public.cpp environments/combat/fight_start.cpp
@@ -77,6 +128,12 @@ foreach(test_file IN LISTS python_test_files)
         LABELS "python")
 endforeach()
 
+set(Python3_EXECUTABLE "${STSRL_PYTHON}")
+find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
+execute_process(COMMAND "${STSRL_PYTHON}" -m pybind11 --cmakedir
+    OUTPUT_VARIABLE pybind11_DIR OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+find_package(pybind11 CONFIG REQUIRED)
+
 # Workers depend on inference, never the reverse.
 add_subdirectory(infra/inference)
 add_subdirectory(infra/workers)
@@ -88,3 +145,5 @@ add_subdirectory(apps/combat_inspector)
 add_subdirectory(apps/voi_combat)
 
 add_subdirectory(apps/thinking_eval)
+
+add_subdirectory(environments/run)
