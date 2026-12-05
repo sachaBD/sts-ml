@@ -3,6 +3,11 @@
 
 ## Comparing deterministic Bayesian backups
 
+Each state owns an ordered list of action nodes, one per logit when evaluated.
+A deterministic action has one successor and inherits its value; it has no
+observation of its own. `Node((1, 2), evaluation)` is shorthand for
+`Node(evaluation=evaluation, actions=(ActionNode(1), ActionNode(2)))`.
+
 Pass the same `Tree` and `Settings` to `bayesian_max_backup.infer` (adaptive,
 up to two children per node) and `bayesian_grid.infer_grid` (fixed grid, any
 arity). The grid returns a tuple of `Estimate(mean, sd)` in node ID order;

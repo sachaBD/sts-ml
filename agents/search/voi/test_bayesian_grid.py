@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from .bayesian_grid import infer_grid
-from .bayesian_max_backup import Evaluation, Node, Noise, Settings, Tree, infer, log_likelihood
+from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree, infer, log_likelihood
 
 
 def moments(estimates):
@@ -15,7 +15,8 @@ class BayesianGridTest(unittest.TestCase):
 
     def test_matches_reference_at_first_and_nested_forks(self):
         trees = (
-            Tree((Node((1,), Evaluation(.70, (0,))), Node((2, 3), Evaluation(.60, (1, 0))),
+            Tree((Node(evaluation=Evaluation(.70, (0,)), actions=(ActionNode(1),)),
+                  Node(evaluation=Evaluation(.60, (1, 0)), actions=(ActionNode(2), ActionNode(3))),
                   Node(evaluation=Evaluation(.59)), Node())),
             Tree((Node((1, 2), Evaluation(.65, (.3, 0))), Node((3, 4), Evaluation(.54, (0, .4))),
                   Node(), Node(evaluation=Evaluation(.60)), Node())),

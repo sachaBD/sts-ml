@@ -14,14 +14,32 @@ class Evaluation:
 
 
 @dataclass(frozen=True)
+class ActionNode:
+    """A deterministic transition; its value is its successor state's value."""
+
+    successor: int
+
+
+@dataclass(frozen=True, init=False)
 class Node:
-    children: tuple[int, ...] = ()
-    evaluation: Evaluation | None = None
+    actions: tuple[ActionNode, ...]
+    evaluation: Evaluation | None
+
+    def __init__(self, children: tuple[int, ...] = (), evaluation: Evaluation | None = None,
+                 *, actions: tuple[ActionNode, ...] | None = None):
+        if actions is not None and children:
+            raise ValueError('specify actions or successor IDs, not both')
+        object.__setattr__(self, 'actions', tuple(ActionNode(i) for i in children) if actions is None else tuple(actions))
+        object.__setattr__(self, 'evaluation', evaluation)
+
+    @property
+    def children(self) -> tuple[int, ...]:
+        return tuple(action.successor for action in self.actions)
 
 
 @dataclass(frozen=True)
 class Tree:
-    nodes: tuple[Node, ...]
+    nodes: tuple[Node, ...]  # Indexed state nodes; their actions are stored in logit order.
     order: tuple[int, ...] = field(init=False, repr=False)
     leaves: tuple[int, ...] = field(init=False)
 
@@ -34,8 +52,8 @@ class Tree:
             node = self.nodes[node_id]
             if node.evaluation is not None:
                 value, logits = node.evaluation.value, node.evaluation.logits
-                if len(logits) != len(node.children) or not all(map(isfinite, (value, *logits))):
-                    raise ValueError('expected a finite value and one finite logit per child')
+                if len(logits) != len(node.actions) or not all(map(isfinite, (value, *logits))):
+                    raise ValueError('expected a finite value and one finite logit per action')
             for child in node.children:
                 if not 0 <= child < len(self.nodes) or child in seen:
                     raise ValueError('expected a tree without cycles or shared children')
