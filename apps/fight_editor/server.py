@@ -15,10 +15,11 @@ from environments.combat.start_edits import ROOMS, SCALARS, problems
 from .card_art import CardArt
 from .document import Document
 from .start_url import from_query, to_query
-from .stepper import EXECUTABLE, Stepper
+from .turns import EXECUTABLE, TurnBuilder
 
 PAGE = Path(__file__).with_name('editor.html')
 TURN_PAGE = Path(__file__).with_name('turn.html')
+SHARED = {'/shared.js': 'text/javascript; charset=utf-8', '/shared.css': 'text/css; charset=utf-8'}
 RUNS = Path(__file__).resolve().parents[2] / 'runs'
 GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
 CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
@@ -54,7 +55,18 @@ def listing(directory):
                 entries=[dict(name=p.name, path=str(p), dir=p.is_dir()) for p in entries])
 
 
-def handler(doc, art, runs, stepper):
+def turn(doc, turns, fight, turn=None, reset=False):
+    """The fight's turn as built: its saved turn, or turn (then saved), or after reset the first turn as drawn."""
+    row = doc.rows[fight]
+    if reset:
+        doc.clear_turn(fight)
+    built = turns.build(row['start'], row.get('turn') if turn is None else turn)
+    if turn is not None:
+        doc.set_turn(fight, built['turn'])
+    return dict(built, dirty=doc.dirty, saved_turn='turn' in row)
+
+
+def handler(doc, art, runs, turns):
     catalog = dict(CATALOG, card_art=art.labels() if art else {})
 
     class Handler(BaseHTTPRequestHandler):
@@ -65,6 +77,8 @@ def handler(doc, art, runs, stepper):
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
             elif url.path == '/turn':
                 self.reply(200, TURN_PAGE.read_bytes(), 'text/html; charset=utf-8')
+            elif url.path in SHARED:
+                self.reply(200, PAGE.with_name(url.path[1:]).read_bytes(), SHARED[url.path])
             elif url.path == '/api/catalog':
                 self.json(200, catalog)
             elif art and card in catalog['card_art']:
@@ -99,8 +113,8 @@ def handler(doc, art, runs, stepper):
                         extra['selected'] = doc.adopt(from_query(body['query'], doc.starter()))
                     case '/api/fights' if body['op'] in FIGHT_OPS:
                         getattr(doc, body['op'])(**body.get('args', {}))
-                    case '/api/play':
-                        return self.json(200, stepper.play(doc.rows[body['fight']]['start'], body['moves']))
+                    case '/api/turn':
+                        return self.json(200, turn(doc, turns, **body))
                     case _:
                         return self.json(404, dict(error='not found'))
             except FileExistsError as e:
@@ -133,7 +147,7 @@ def main():
     parser.add_argument('--port', type=int, default=8750)
     parser.add_argument('--runs', type=Path, default=RUNS, help='where Browse… starts')
     parser.add_argument('--game-jar', type=Path, default=GAME_JAR, help="the game's desktop-1.0.jar, for card art")
-    parser.add_argument('--step', type=Path, default=EXECUTABLE, help='the fight_editor_step binary, for the turn page')
+    parser.add_argument('--turn-builder', type=Path, default=EXECUTABLE, help='the fight_editor_turn binary, for the turn page')
     args = parser.parse_args()
     art = CardArt(args.game_jar) if args.game_jar.is_file() else None
     if not art:
@@ -141,6 +155,6 @@ def main():
     doc = Document.open(args.fights) if args.fights else Document()
     if not args.fights:
         doc.add()
-    with HTTPServer((args.host, args.port), handler(doc, art, args.runs, Stepper(args.step))) as server:
+    with HTTPServer((args.host, args.port), handler(doc, art, args.runs, TurnBuilder(args.turn_builder))) as server:
         print(f'http://{args.host}:{args.port}/', flush=True)
         server.serve_forever()

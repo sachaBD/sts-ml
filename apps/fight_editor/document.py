@@ -46,6 +46,15 @@ class Document:
         self.rows[fight]['start'] = edit(self.rows[fight]['start'], op, **args)
         self.dirty = True
 
+    def set_turn(self, fight, turn):
+        """Keep turn (environments/combat/turn_state.hpp) with the fight, under 'turn'."""
+        self.rows[fight]['turn'] = turn
+        self.dirty = True
+
+    def clear_turn(self, fight):
+        if self.rows[fight].pop('turn', None) is not None:
+            self.dirty = True
+
     def starter(self):
         """A freshly seeded Ironclad starter fight, not yet in the document."""
         return seeded(dict(fight_id='', start=STARTER), self.fresh_id())

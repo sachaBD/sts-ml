@@ -3,73 +3,23 @@
 <head>
 <meta charset="utf-8">
 <title>Turn builder</title>
+<link rel="stylesheet" href="/shared.css">
 <style>
-  :root { --bg: #f6f5f2; --panel: #fff; --ink: #1f1f1d; --muted: #77756f; --line: #e2dfd8; --accent: #b4442c;
-          --good: #2d7a4f; --bad: #b3261e; --chip: #f0eee9; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
-  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel);
-           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
-  header h1 { font-size: 15px; margin: 0 12px 0 0; }
   header a { color: var(--muted); font-size: 12px; }
-  #status { flex: 1; color: var(--muted); font-size: 12px; text-align: right; }
-  #status.error { color: var(--bad); }
-  select, button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--chip);
-                   color: var(--ink); cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--muted); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
-  main { display: grid; grid-template-columns: 1fr 320px; gap: 14px; padding: 16px 20px; align-items: start; }
-  .board { display: grid; gap: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px;
-             display: flex; justify-content: space-between; gap: 8px; }
-  .muted { color: var(--muted); font-size: 12px; }
-  .monsters { display: flex; gap: 12px; flex-wrap: wrap; }
-  .monster { border: 2px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 170px; }
-  .monster.dead { opacity: .4; }
-  .monster.target { border-color: var(--accent); cursor: pointer; }
-  .monster.target:hover { background: #fbeceb; }
-  .monster b { display: block; }
-  .bar { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; margin: 4px 0; }
-  .bar > div { height: 100%; background: var(--bad); }
-  .intent { font-size: 12px; }
-  .statuses { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-  .status { background: var(--chip); border-radius: 10px; padding: 0 7px; font-size: 11px; }
-  .player { display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
-  .energy { font-size: 20px; font-weight: 700; color: #c79a2a; }
-  .hand { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
-  .playing-card { --kind: var(--muted); position: relative; display: flex; flex-direction: column; border-radius: 8px;
-                  border: 2px solid var(--kind); background: var(--panel); font-size: 12px; }
-  .playing-card[data-kind=attack] { --kind: #b4442c; }
-  .playing-card[data-kind=skill] { --kind: #3f6fae; }
-  .playing-card[data-kind=power] { --kind: #c79a2a; }
-  .playing-card[data-kind=curse] { --kind: #5b3f6e; }
-  .playing-card[data-kind=status] { --kind: #6f6f6f; }
-  .playing-card .art { aspect-ratio: 500 / 380; background: var(--chip); border-radius: 6px 6px 0 0; overflow: hidden; }
-  .playing-card .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .playing-card .name { padding: 4px 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-                        border-top: 2px solid var(--kind); }
-  .playing-card.upgraded .name { color: var(--good); }
-  .playing-card .cost { position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%;
-                        background: #c79a2a; color: #fff; font-weight: 700; display: grid; place-items: center; }
-  .playing-card.playable { cursor: pointer; transition: transform .08s; }
-  .playing-card.playable:hover { transform: translateY(-3px); box-shadow: 0 3px 8px rgba(0,0,0,.18); }
-  .playing-card.unplayable { opacity: .45; }
-  .playing-card.armed { box-shadow: 0 0 0 3px var(--accent); transform: translateY(-3px); }
-  .moves { display: flex; flex-wrap: wrap; gap: 6px; }
-  .piles { display: flex; gap: 14px; }
-  .piles details { font-size: 12px; }
-  .piles summary { cursor: pointer; color: var(--muted); }
-  .over { font-size: 18px; font-weight: 700; }
-  .over.won { color: var(--good); }
-  .over.lost { color: var(--bad); }
-  ol.turns { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 10px; }
-  ol.turns ol { margin: 4px 0 0; padding-left: 20px; font-size: 13px; }
-  ol.turns h3 { font-size: 12px; margin: 0; }
-  pre { margin: 8px 0 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; background: var(--chip);
-        padding: 6px; border-radius: 5px; }
-  .tools { display: flex; gap: 6px; }
+  #status { flex: 1; }
+  main { display: grid; gap: 14px; padding: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+         align-content: start; }
+  .wide { grid-column: 1 / -1; }
+  .monster.dead { opacity: .5; }
+  .intent { margin-top: 8px; font-size: 12px; }
+  .piles-editor { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 20px; }
+  @media (max-width: 1000px) { .piles-editor { grid-template-columns: 1fr; } }
+  .piles-editor h3 { margin: 0 0 8px; font-size: 13px; }
+  .piles-editor h3 .muted { font-weight: normal; }
+  .pile { margin-bottom: 18px; }
+  .pile .deck { min-height: 40px; border: 1px dashed var(--line); border-radius: 8px; padding: 6px; }
+  .playing-card .controls select { padding: 0 2px; font-size: 11px; }
+  pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -77,182 +27,142 @@
   <h1>Turn builder</h1>
   <a id="back" href="/">← fight editor</a>
   <select id="fight"></select>
-  <button id="undo">Undo</button>
-  <button id="reset">Reset</button>
+  <button id="reset" title="drop the saved turn: the first turn as drawn">Reset to drawn</button>
+  <button class="primary" id="save">Save</button>
   <span id="status"></span>
 </header>
-<main>
-  <div class="board" id="board"></div>
-  <aside class="card">
-    <h2>Moves <span id="count"></span></h2>
-    <ol class="turns" id="history"></ol>
-    <div class="tools" style="margin-top:12px"><button id="copy">Copy</button></div>
-    <pre id="plan"></pre>
-  </aside>
-</main>
+<main id="turn"></main>
+<datalist id="player-statuses"></datalist>
+<datalist id="monster-statuses"></datalist>
+<script src="/shared.js"></script>
 <script>
 'use strict';
-const $ = id => document.getElementById(id);
-const pretty = name => name.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+const PILES = {hand: 'Hand', draw: 'Draw pile (top first)', discard: 'Discard', exhaust: 'Exhaust'};
+let doc, fight = 0, built, cardPicker, addTo;
 
-// Builds DOM nodes; text is never parsed as HTML.
-function h(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (key === 'class') node.className = value;
-    else if (key === 'dataset') Object.assign(node.dataset, value);
-    else if (value !== false && value != null) node[key] = value;
-  }
-  node.append(...children.flat().filter(n => n != null));
-  return node;
-}
-
-async function call(url, body) {
-  const response = await fetch(url, body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)});
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error);
-  return value;
-}
-
-function status(text, error = false) {
-  $('status').textContent = text;
-  $('status').className = error ? 'error' : '';
-}
-
-let catalog, doc, fight = 0, moves = [], played, armed = null;
-
-async function play(next) {
+// Rebuilds the fight's turn on the server: its saved turn, `turn` (which the server then keeps), or after reset the
+// first turn as drawn.
+async function build(args = {}) {
   try {
-    played = await call('/api/play', {fight, moves: next});
-    moves = next;
-    armed = null;
-    status('');
+    built = await call('/api/turn', {fight, ...args});
+    status(built.dirty ? 'unsaved changes' : '');
   } catch (e) {
     status(e.message, true);
   }
   render();
 }
 
-// The simulator's move text, e.g. '{ use card (0) (Bash,9,2,2) -> (0) JAW_WORM }' as 'Bash → Jaw Worm'.
-function describe(desc) {
-  const text = desc.replace(/^\{ | \}$/g, '');
-  const card = text.match(/^use card \(\d+\) \(([^,]+),[^)]*\)(?: -> \(\d+\) (\w+))?$/);
-  if (card) return card[1] + (card[2] ? ` → ${pretty(card[2])}` : '');
-  return text[0].toUpperCase() + text.slice(1);
+// The turn with change applied to a copy of it.
+const edit = change => {
+  const turn = structuredClone(built.turn);
+  change(turn);
+  build({turn});
+};
+
+function statuses(listId, map, onset) {
+  const add = h('input', {placeholder: 'add status…'});
+  add.setAttribute('list', listId);
+  const pick = () => {
+    const name = add.value.trim().toUpperCase().replaceAll(' ', '_');
+    if (name) onset(name, map[name] ?? 1);
+  };
+  add.addEventListener('keydown', e => e.key === 'Enter' && pick());
+  return h('div', {},
+    h('div', {class: 'chips', style: 'margin-top:10px'}, Object.entries(map).map(([name, amount]) => h('span', {class: 'chip'},
+      pretty(name),
+      h('input', {type: 'number', value: amount, onchange: e => onset(name, +e.target.value)}),
+      h('button', {class: 'x', title: 'remove', onclick: () => onset(name, 0)}, '×')))),
+    h('div', {class: 'row'}, add, h('button', {onclick: pick}, 'Add')));
 }
 
-function statuses(map) {
-  return h('div', {class: 'statuses'}, Object.entries(map).map(([k, v]) => h('span', {class: 'status'}, `${pretty(k)} ${v}`)));
+const setStatus = (map, name, amount) => amount ? (map[name] = amount) : delete map[name];
+
+function renderPlayer(t) {
+  const p = t.player;
+  const set = field => v => edit(u => u.player[field] = v);
+  return h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
+    h('div', {class: 'fields'},
+      number('turn (0 = first)', t.turn, v => edit(u => u.turn = v)),
+      number('hp', p.hp, set('hp')), number('max hp', p.max_hp, set('max_hp')),
+      number('block', p.block, set('block')), number('energy', p.energy, set('energy'))),
+    statuses('player-statuses', p.statuses, (name, amount) => edit(u => setStatus(u.player.statuses, name, amount))));
 }
 
-function intent(m) {
-  if (!m.intent) return null;
-  const hit = m.intent_damage != null ? ` — ${m.intent_damage}${m.intent_hits > 1 ? `×${m.intent_hits}` : ''}` : '';
-  return h('div', {class: 'intent'}, `▶ ${pretty(m.intent)}${hit}`);
+function renderMonster(m, i) {
+  const seen = built.view.monsters[i];
+  if (!seen.alive) return h('div', {class: 'card monster dead'}, h('h2', {}, pretty(seen.id)), h('span', {class: 'muted'}, 'dead'));
+  const set = field => v => edit(u => u.monsters[i][field] = v);
+  const moves = built.intents[i].includes(m.intent) ? built.intents[i] : [m.intent, ...built.intents[i]];
+  const hit = seen.intent_damage != null ? `attacks for ${seen.intent_damage}${seen.intent_hits > 1 ? ` × ${seen.intent_hits}` : ''}` : '';
+  return h('div', {class: 'card monster'}, h('h2', {}, pretty(seen.id), h('span', {}, `monster ${i}`)),
+    h('div', {class: 'fields'},
+      number('hp', m.hp, set('hp')), number('max hp', m.max_hp, set('max_hp')), number('block', m.block, set('block')),
+      h('label', {}, 'intent', h('select', {onchange: e => edit(u => u.monsters[i].intent = e.target.value)},
+        moves.map(move => h('option', {value: move, selected: move === m.intent}, pretty(move)))))),
+    hit ? h('div', {class: 'intent muted'}, hit) : null,
+    statuses('monster-statuses', m.statuses, (name, amount) => edit(u => setStatus(u.monsters[i].statuses, name, amount))));
 }
 
-function cardFace(c, props = {}) {
-  const key = c.key.toUpperCase(), art = catalog.card_art[key];
-  return h('div', {...props, class: `playing-card${c.upgraded ? ' upgraded' : ''} ${props.class ?? ''}`,
-                   dataset: {kind: art?.kind ?? c.type}},
-    h('div', {class: 'art'}, art ? h('img', {src: `/art/cards/${key}.png`, alt: ''}) : null),
-    c.cost_for_turn >= 0 ? h('span', {class: 'cost'}, c.cost_for_turn) : null,
-    h('div', {class: 'name'}, c.name + (c.upgraded ? '+' : '')));
-}
-
-function pile(name, cards) {
-  return h('details', {}, h('summary', {}, `${name} ${cards.length}`),
-    h('div', {}, cards.map(c => c.name + (c.upgraded ? '+' : '')).join(', ') || '—'));
-}
-
-function renderBoard() {
-  const v = played.view, legal = v.legal;
-  // The simulator offers one move per kind of card, so identical cards share their moves.
-  const same = (a, b) => a.key === b.key && a.upgraded === b.upgraded && a.cost_for_turn === b.cost_for_turn;
-  const cardMoves = i => legal.filter(m => m.type === 'card' && same(v.hand[m.source], v.hand[i]));
-  const targets = armed == null ? [] : cardMoves(armed);
-
-  const monsters = h('div', {class: 'card'}, h('h2', {}, 'Monsters', h('span', {}, `turn ${v.turn + 1}`)),
-    h('div', {class: 'monsters'}, v.monsters.map((m, i) => {
-      const move = targets.find(t => t.target === i);
-      return h('div', {class: `monster${m.alive ? '' : ' dead'}${move ? ' target' : ''}`,
-                       onclick: move ? () => play([...moves, move.bits]) : null},
-        h('b', {}, pretty(m.id)),
-        h('span', {class: 'muted'}, `${m.hp} / ${m.max_hp}${m.block ? `  🛡 ${m.block}` : ''}`),
-        h('div', {class: 'bar'}, h('div', {style: `width:${100 * m.hp / m.max_hp}%`})),
-        m.alive ? intent(m) : null, statuses(m.statuses));
-    })));
-
-  const p = v.player;
-  const player = h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
-    h('div', {class: 'player'},
-      h('span', {class: 'energy'}, `⚡ ${p.energy}/${p.energy_per_turn}`),
-      h('span', {}, `HP ${p.hp} / ${p.max_hp}`),
-      p.block ? h('span', {}, `🛡 ${p.block}`) : null,
-      h('span', {class: 'muted'}, `potions: ${v.potions.map(x => x ? pretty(x) : '—').join(', ') || 'none'}`)),
-    statuses(p.statuses));
-
-  const hand = h('div', {class: 'card'}, h('h2', {}, 'Hand', h('span', {}, v.kind === 'play' ? 'click a card' : v.kind)),
-    h('div', {class: 'hand'}, v.hand.map((c, i) => {
-      const options = cardMoves(i);
-      const onclick = !options.length ? null
-        : options.length === 1 ? () => play([...moves, options[0].bits])
-        : () => { armed = armed === i ? null : i; render(); };
-      return cardFace(c, {class: options.length ? (armed === i ? 'playable armed' : 'playable') : 'unplayable', onclick});
-    })),
-    armed != null ? h('div', {class: 'muted', style: 'margin-top:8px'}, 'choose a target above') : null);
-
-  const others = legal.filter(m => m.type !== 'card');
-  const rest = h('div', {class: 'card'}, h('h2', {}, v.kind === 'play' ? 'Other moves' : `Choose: ${v.kind}`),
-    played.over ? h('div', {class: `over ${v.won ? 'won' : 'lost'}`}, v.won ? 'Won' : 'Lost') : null,
-    h('div', {class: 'moves'}, others.map(m => h('button', {class: m.type === 'end_turn' ? 'primary' : '',
-                                                           onclick: () => play([...moves, m.bits])}, describe(m.desc)))),
-    h('div', {class: 'piles', style: 'margin-top:10px'},
-      pile('draw', v.draw), pile('discard', v.discard), pile('exhaust', v.exhaust)));
-
-  $('board').replaceChildren(monsters, player, hand, rest);
-}
-
-function renderHistory() {
-  const turns = [];
-  for (const m of played.history) {
-    if (!turns.length || turns.at(-1).turn !== m.turn) turns.push({turn: m.turn, moves: []});
-    turns.at(-1).moves.push(describe(m.desc));
-  }
-  $('count').textContent = moves.length;
-  $('history').replaceChildren(...(turns.length ? turns.map(t => h('li', {},
-    h('h3', {}, `Turn ${t.turn + 1}`), h('ol', {}, t.moves.map(d => h('li', {}, d)))))
-    : [h('li', {class: 'muted'}, 'No moves yet.')]));
-  $('plan').textContent = JSON.stringify({fight_id: doc.fights[fight].fight_id, moves});
+function renderPile(t, pile) {
+  const cards = t[pile];
+  const move = (i, to) => edit(u => u[to].push(...u[pile].splice(i, 1)));
+  return h('div', {class: 'pile'}, h('h3', {}, PILES[pile], ' ', h('span', {class: 'muted'}, `${cards.length} cards`)),
+    h('div', {class: 'deck'}, cards.map((c, i) => cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {},
+      h('div', {class: 'controls'},
+        h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, dataset: {tip: c.upgraded ? 'upgraded' : 'upgrade'},
+                     onclick: () => edit(u => u[pile][i].upgraded = !c.upgraded)}, '+'),
+        i ? h('button', {class: 'toggle', dataset: {tip: 'move earlier'},
+                         onclick: () => edit(u => u[pile].splice(i - 1, 0, ...u[pile].splice(i, 1)))}, '↑') : null,
+        h('select', {title: 'move to', onchange: e => move(i, e.target.value)},
+          Object.keys(PILES).map(to => h('option', {value: to, selected: to === pile}, to))),
+        h('button', {class: 'x', dataset: {tip: 'remove'}, onclick: () => edit(u => u[pile].splice(i, 1))}, '×'))))));
 }
 
 function render() {
-  if (!played) return;
-  renderBoard();
-  renderHistory();
-  $('undo').disabled = !moves.length;
-  $('reset').disabled = !moves.length;
-  history.replaceState(null, '', `?fight=${fight}${moves.length ? `&moves=${moves.join(',')}` : ''}`);
+  if (!built) return $('turn').replaceChildren(h('div', {class: 'muted'}, 'No turn: Reset to drawn, or fix the fight in the editor.'));
+  const t = built.turn;
+  const piles = h('div', {class: 'card wide'}, h('h2', {}, 'Cards'),
+    h('div', {class: 'piles-editor'}, cardPicker, h('div', {}, Object.keys(PILES).map(pile => renderPile(t, pile)))));
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'turn JSON'), h('pre', {}, JSON.stringify(t, null, 1)));
+  const grid = cardPicker.querySelector('.picker-grid'), scroll = grid.scrollTop;
+  $('turn').replaceChildren(renderPlayer(t), ...t.monsters.map(renderMonster), piles, raw);
+  grid.scrollTop = scroll;
+  $('player-statuses').replaceChildren(...built.statuses.player.map(n => h('option', {value: pretty(n)})));
+  $('monster-statuses').replaceChildren(...built.statuses.monster.map(n => h('option', {value: pretty(n)})));
+  history.replaceState(null, '', `?fight=${fight}`);
 }
 
-$('fight').onchange = e => { fight = +e.target.value; backLink(); play([]); };
-const backLink = () => $('back').href = doc.fights[fight]?.query ? `/?${doc.fights[fight].query}` : '/';
-$('undo').onclick = () => play(moves.slice(0, -1));
-$('reset').onclick = () => play([]);
-$('copy').onclick = async () => {
-  await navigator.clipboard.writeText($('plan').textContent);
-  status('copied');
+async function selectFight(index) {
+  fight = index;
+  const query = doc.fights[fight]?.query;
+  $('back').href = query ? `/?${query}` : '/';
+  built = null;
+  await build();
+}
+
+$('fight').onchange = e => selectFight(+e.target.value);
+$('reset').onclick = () => confirm('Drop this turn and start from the first turn as drawn?') && build({reset: true});
+$('save').onclick = async () => {
+  if (!doc.path) return status('save the file from the fight editor first', true);
+  try {
+    doc = await call('/api/save', {path: doc.path, overwrite: true});
+    status(`saved ${doc.path}`);
+  } catch (e) {
+    status(e.message, true);
+  }
 };
 
 (async () => {
   [catalog, doc] = await Promise.all([call('/api/catalog'), call('/api/document')]);
-  const params = new URLSearchParams(location.search);
-  fight = Math.min(+(params.get('fight') ?? 0), doc.fights.length - 1);
-  $('fight').replaceChildren(...doc.fights.map((f, i) => h('option', {value: i, selected: i === fight},
+  addTo = h('select', {title: 'add to'}, Object.entries(PILES).map(([pile, name]) => h('option', {value: pile}, `to ${name.split(' ')[0].toLowerCase()}`)));
+  cardPicker = buildCardPicker((name, upgraded) => edit(u => {
+    const card = {id: catalog.cards.indexOf(name), upgraded};
+    addTo.value === 'draw' ? u.draw.unshift(card) : u[addTo.value].push(card);
+  }), addTo);
+  const index = +(new URLSearchParams(location.search).get('fight') ?? 0);
+  $('fight').replaceChildren(...doc.fights.map((f, i) => h('option', {value: i, selected: i === index},
     `${f.fight_id} — ${pretty(catalog.encounters[f.start.encounter] ?? '?')}`)));
-  backLink();
-  await play((params.get('moves') ?? '').split(',').filter(Boolean).map(Number));
+  await selectFight(Math.min(index, doc.fights.length - 1));
 })();
 </script>
 </body>
