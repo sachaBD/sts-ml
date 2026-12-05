@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Turn builder</title>
+<link rel="stylesheet" href="/shared.css">
+<style>
+  header a { color: var(--muted); font-size: 12px; }
+  #status { flex: 1; }
+  main { display: grid; gap: 14px; padding: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+         align-content: start; }
+  .wide { grid-column: 1 / -1; }
+  .monster.dead { opacity: .5; }
+  .intent { margin-top: 8px; font-size: 12px; }
+  .piles-editor { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 20px; }
+  @media (max-width: 1000px) { .piles-editor { grid-template-columns: 1fr; } }
+  .piles-editor h3 { margin: 0 0 8px; font-size: 13px; }
+  .piles-editor h3 .muted { font-weight: normal; }
+  .pile { margin-bottom: 18px; }
+  .pile .deck { min-height: 40px; border: 1px dashed var(--line); border-radius: 8px; padding: 6px; }
+  .playing-card .remove { position: absolute; top: 2px; right: 2px; z-index: 1; background: rgba(255,255,255,.85);
+                          border-radius: 50%; width: 20px; height: 20px; padding: 0; }
+  .playing-card .controls { gap: 3px; }
+  .playing-card .controls .toggle { flex: 1; padding: 0; min-width: 0; }
+  .toggle:disabled { opacity: .3; cursor: default; }
+  pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Turn builder</h1>
+  <a id="back" href="/">← fight editor</a>
+  <select id="fight"></select>
+  <button id="reset" title="drop the saved turn: the first turn as drawn">Reset to drawn</button>
+  <button class="primary" id="save">Save</button>
+  <span id="status"></span>
+</header>
+<main id="turn"></main>
+<datalist id="player-statuses"></datalist>
+<datalist id="monster-statuses"></datalist>
+<script src="/shared.js"></script>
+<script>
+'use strict';
+const PILES = {hand: 'Hand', draw: 'Draw pile (top first)', discard: 'Discard', exhaust: 'Exhaust'};
+let doc, fight = 0, built, cardPicker, addTo;
+
+// Rebuilds the fight's turn on the server: its saved turn, `turn` (which the server then keeps), or after reset the
+// first turn as drawn.
+async function build(args = {}) {
+  try {
+    built = await call('/api/turn', {fight, ...args});
+    status(built.dirty ? 'unsaved changes' : '');
+  } catch (e) {
+    status(e.message, true);
+  }
+  render();
+}
+
+// The turn with change applied to a copy of it.
+const edit = change => {
+  const turn = structuredClone(built.turn);
+  change(turn);
+  build({turn});
+};
+
+function statuses(listId, map, onset) {
+  const add = h('input', {placeholder: 'add status…'});
+  add.setAttribute('list', listId);
+  const pick = () => {
+    const name = add.value.trim().toUpperCase().replaceAll(' ', '_');
+    if (name) onset(name, map[name] ?? 1);
+  };
+  add.addEventListener('keydown', e => e.key === 'Enter' && pick());
+  return h('div', {},
+    h('div', {class: 'chips', style: 'margin-top:10px'}, Object.entries(map).map(([name, amount]) => h('span', {class: 'chip'},
+      pretty(name),
+      h('input', {type: 'number', value: amount, onchange: e => onset(name, +e.target.value)}),
+      h('button', {class: 'x', title: 'remove', onclick: () => onset(name, 0)}, '×')))),
+    h('div', {class: 'row'}, add, h('button', {onclick: pick}, 'Add')));
+}
+
+const setStatus = (map, name, amount) => amount ? (map[name] = amount) : delete map[name];
+
+function renderPlayer(t) {
+  const p = t.player;
+  const set = field => v => edit(u => u.player[field] = v);
+  return h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
+    h('div', {class: 'fields'},
+      number('turn (0 = first)', t.turn, v => edit(u => u.turn = v)),
+      number('hp', p.hp, set('hp')), number('max hp', p.max_hp, set('max_hp')),
+      number('block', p.block, set('block')), number('energy', p.energy, set('energy'))),
+    statuses('player-statuses', p.statuses, (name, amount) => edit(u => setStatus(u.player.statuses, name, amount))));
+}
+
+function renderMonster(m, i) {
+  const seen = built.view.monsters[i];
+  if (!seen.alive) return h('div', {class: 'card monster dead'}, h('h2', {}, pretty(seen.id)), h('span', {class: 'muted'}, 'dead'));
+  const set = field => v => edit(u => u.monsters[i][field] = v);
+  const moves = built.intents[i].includes(m.intent) ? built.intents[i] : [m.intent, ...built.intents[i]];
+  const hit = seen.intent_damage != null ? `attacks for ${seen.intent_damage}${seen.intent_hits > 1 ? ` × ${seen.intent_hits}` : ''}` : '';
+  return h('div', {class: 'card monster'}, h('h2', {}, pretty(seen.id), h('span', {}, `monster ${i}`)),
+    h('div', {class: 'fields'},
+      number('hp', m.hp, set('hp')), number('max hp', m.max_hp, set('max_hp')), number('block', m.block, set('block')),
+      h('label', {}, 'intent', h('select', {onchange: e => edit(u => u.monsters[i].intent = e.target.value)},
+        moves.map(move => h('option', {value: move, selected: move === m.intent}, pretty(move)))))),
+    hit ? h('div', {class: 'intent muted'}, hit) : null,
+    statuses('monster-statuses', m.statuses, (name, amount) => edit(u => setStatus(u.monsters[i].statuses, name, amount))));
+}
+
+function renderPile(t, pile) {
+  const cards = t[pile], order = Object.keys(PILES), at = order.indexOf(pile);
+  const button = (label, tip, enabled, change) =>
+    h('button', {class: 'toggle', dataset: {tip}, disabled: !enabled, onclick: () => edit(change)}, label);
+  const toPile = (i, to) => u => u[to].push(...u[pile].splice(i, 1));
+  const swap = (i, j) => u => u[pile].splice(j, 0, ...u[pile].splice(i, 1));
+  return h('div', {class: 'pile'}, h('h3', {}, PILES[pile], ' ', h('span', {class: 'muted'}, `${cards.length} cards`)),
+    h('div', {class: 'deck'}, cards.map((c, i) => cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {},
+      h('button', {class: 'x remove', title: 'remove', onclick: () => edit(u => u[pile].splice(i, 1))}, '×'),
+      h('div', {class: 'controls'},
+        h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, dataset: {tip: c.upgraded ? 'upgraded' : 'upgrade'},
+                     onclick: () => edit(u => u[pile][i].upgraded = !c.upgraded)}, '+'),
+        button('v', `to ${order[at + 1] ?? ''}`, at + 1 < order.length, toPile(i, order[at + 1])),
+        button('^', `to ${order[at - 1] ?? ''}`, at > 0, toPile(i, order[at - 1])),
+        button('<', 'move left', i > 0, swap(i, i - 1)),
+        button('>', 'move right', i + 1 < cards.length, swap(i, i + 1)))))));
+}
+
+function render() {
+  if (!built) return $('turn').replaceChildren(h('div', {class: 'muted'}, 'No turn: Reset to drawn, or fix the fight in the editor.'));
+  const t = built.turn;
+  const piles = h('div', {class: 'card wide'}, h('h2', {}, 'Cards'),
+    h('div', {class: 'piles-editor'}, cardPicker, h('div', {}, Object.keys(PILES).map(pile => renderPile(t, pile)))));
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'turn JSON'), h('pre', {}, JSON.stringify(t, null, 1)));
+  const grid = cardPicker.querySelector('.picker-grid'), scroll = grid.scrollTop;
+  $('turn').replaceChildren(renderPlayer(t), ...t.monsters.map(renderMonster), piles, raw);
+  grid.scrollTop = scroll;
+  $('player-statuses').replaceChildren(...built.statuses.player.map(n => h('option', {value: pretty(n)})));
+  $('monster-statuses').replaceChildren(...built.statuses.monster.map(n => h('option', {value: pretty(n)})));
+  history.replaceState(null, '', `?fight=${fight}`);
+}
+
+async function selectFight(index) {
+  fight = index;
+  const query = doc.fights[fight]?.query;
+  $('back').href = query ? `/?${query}` : '/';
+  built = null;
+  await build();
+}
+
+$('fight').onchange = e => selectFight(+e.target.value);
+$('reset').onclick = () => confirm('Drop this turn and start from the first turn as drawn?') && build({reset: true});
+$('save').onclick = async () => {
+  if (!doc.path) return status('save the file from the fight editor first', true);
+  try {
+    doc = await call('/api/save', {path: doc.path, overwrite: true});
+    status(`saved ${doc.path}`);
+  } catch (e) {
+    status(e.message, true);
+  }
+};
+
+(async () => {
+  [catalog, doc] = await Promise.all([call('/api/catalog'), call('/api/document')]);
+  addTo = h('select', {title: 'add to'}, Object.entries(PILES).map(([pile, name]) => h('option', {value: pile}, `to ${name.split(' ')[0].toLowerCase()}`)));
+  cardPicker = buildCardPicker((name, upgraded) => edit(u => {
+    const card = {id: catalog.cards.indexOf(name), upgraded};
+    addTo.value === 'draw' ? u.draw.unshift(card) : u[addTo.value].push(card);
+  }), addTo);
+  const index = +(new URLSearchParams(location.search).get('fight') ?? 0);
+  $('fight').replaceChildren(...doc.fights.map((f, i) => h('option', {value: i, selected: i === index},
+    `${f.fight_id} — ${pretty(catalog.encounters[f.start.encounter] ?? '?')}`)));
+  await selectFight(Math.min(index, doc.fights.length - 1));
+})();
+</script>
+</body>
+</html>
