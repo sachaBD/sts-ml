@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOI Search</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>VOI search</h1><div class="context" id="context"></div></div>
+    <nav aria-label="Probes">
+      <button id="back" type="button" aria-label="Previous probe">←</button>
+      <output id="position" aria-live="polite"></output>
+      <button id="next" type="button" aria-label="Next probe">→</button>
+    </nav>
+  </header>
+  <div class="grid controls">
+    <form class="panel" id="load-form" aria-labelledby="load-title">
+      <h2 id="load-title">Load Fight</h2>
+      <label>Fight <select id="fight" required></select></label>
+      <label>Decision <select id="decision" required></select></label>
+      <button type="submit">Load</button>
+    </form>
+    <form class="panel" id="parameters-form" aria-labelledby="parameters-title">
+      <div class="form-heading"><h2 id="parameters-title">Parameters</h2><button type="submit">Recompute</button></div>
+      <div id="parameters">
+        <label>Price / probe (λ, pp)<input name="price" type="number" min="0" step="any" required></label>
+        <label>Probe budget<input name="budget" type="number" min="0" max="64" step="1" required></label>
+        <label>Shortlist<input name="shortlist" type="number" min="1" max="10" step="1" required></label>
+        <label>Prior scale (β)<input name="prior_scale" type="number" min="0" max="1" step="any" required></label>
+        <label>Prior SD at 50% (pp)<input name="initial_sd_cap" type="number" min="0" max="50" step="any" required></label>
+        <label>Probe noise SD (pp)<input name="probe_sd" type="number" min="0.000001" max="100" step="any" required></label>
+        <label>Uncertainty<select name="uncertainty"><option value="fixed">Fixed 1×</option><option value="adaptive">Adaptive 1× / 3×</option></select></label>
+        <label>Thinking override (pp)<input name="thinking_override" type="number" min="0" max="50" step="any" placeholder="Auto"></label>
+      </div>
+      <small>Analytical scorer · VOI₁ − λ</small>
+    </form>
+  </div>
+  <output id="status" role="status" hidden></output>
+  <b id="commit" hidden role="status"></b>
+  <div class="grid">
+      <section class="panel" aria-labelledby="measurements">
+        <h2 id="measurements">Decision table</h2>
+        <table>
+          <thead><tr><th>#</th><th>Frontier step</th><th>Predicted ± SD</th><th>VOI₁ (pp)</th><th>Residual (pp)</th><th>Score (pp)</th><th>Budget</th></tr></thead>
+          <tbody id="candidates"></tbody>
+        </table>
+      </section>
+    <section class="panel" aria-labelledby="decision-tree">
+      <h2 id="decision-tree">Search tree</h2>
+      <div class="tree-label"><span></span><span>Policy π</span><span>Backed-up Q ± SD</span></div>
+      <ul id="tree"></ul>
+    </section>
+  </div>
+
+</main>
+<dialog id="equation-dialog" aria-labelledby="equation-title">
+  <header>
+    <h2 id="equation-title" data-part="title"></h2>
+    <form method="dialog"><button type="submit" aria-label="Close equation">Close</button></form>
+  </header>
+  <h3>Formula</h3>
+  <pre data-part="formula"></pre>
+  <h3>With these values</h3>
+  <pre data-part="populated"></pre>
+  <p class="symbol-definition" data-part="definition" aria-live="polite"></p>
+  <p data-part="note"></p>
+</dialog>
+<script type="module" src="explainer.js"></script>
+</body>
+</html>

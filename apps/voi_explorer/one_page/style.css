@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --panel: #fff;
+  --ink: #19212c;
+  --muted: #555f70;
+  --line: #d9dfe6;
+  --trace: #285dad;
+  --tag: #eef2f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15181e; --panel: #1e232b; --ink: #edf0f4; --muted: #b4bfce; --line: #3b4656; --trace: #a8caff; --tag: #28313d; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 1520px; margin: auto; padding: clamp(12px, 2.5vw, 36px); display: grid; gap: 16px; }
+header, nav { display: flex; align-items: center; flex-wrap: wrap; }
+header { justify-content: space-between; gap: 10px 20px; }
+nav { padding: 4px; gap: 4px; border: 1px solid var(--line); border-radius: 8px; }
+button { padding: 4px 10px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+button:enabled { cursor: pointer; }
+button:disabled { opacity: .5; }
+h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+#position { padding: 0 8px; min-width: 104px; text-align: center; }
+#commit { color: var(--trace); }
+.context, .delta, .unaffordable { color: var(--muted); }
+.context { font-size: 13px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.panel { overflow-x: auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#parameters { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px 16px; margin: 0; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; }
+th { color: var(--muted); font-size: 12px; }
+th:nth-child(2), td:nth-child(2) { text-align: left; }
+td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+tr:last-child td { border-bottom: 0; }
+.badge { background: var(--tag); border: 1px solid var(--line); border-radius: 5px; margin-right: 5px; padding: 1px 6px; }
+small, .badge { color: var(--muted); font-size: 11px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li ul { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--line); }
+li ul > li > .node::before { content: ''; position: absolute; left: -13px; top: 50%; width: 12px; border-top: 1px solid var(--line); }
+.node { display: flex; position: relative; justify-content: space-between; gap: 8px; padding: 3px 6px; border-radius: 3px; }
+.tree-label, .move { display: grid; grid-template-columns: minmax(80px, 1.1fr) minmax(60px, .5fr) minmax(160px, 1.3fr); gap: 6px; text-align: right; }
+.tree-label { font-size: 12px; color: var(--muted); padding: 3px 6px 3px 30px; }
+.move .edge-title { text-align: left; }
+.best .edge-title { font-weight: 700; }
+.linked { background: color-mix(in srgb, var(--trace) 18%, var(--panel)); }
+.linked-end { box-shadow: inset 3px 0 var(--trace); }
+@media (max-width: 1050px) { .grid { grid-template-columns: 1fr; } }
+.controls { align-items: stretch; }
+.form-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+#load-form label, #parameters label { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
+#load-form label { margin-bottom: 8px; }
+#parameters { margin: 0 0 6px; }
+input, select { min-width: 0; width: 100%; padding: 4px 6px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+#status { color: var(--trace); }
+.equation-value { padding: 0; border: 0; background: none; text-decoration: underline dotted; text-underline-offset: 3px; }
+.equation-value:is(:hover, :focus-visible) { color: var(--trace); }
+#equation-dialog { width: min(720px, calc(100% - 24px)); margin: auto auto 12px; border: 1px solid var(--line); border-radius: 8px; padding: 16px; color: var(--ink); background: var(--panel); }
+#equation-dialog::backdrop { background: #0005; }
+#equation-dialog h2 { margin: 0; }
+#equation-dialog h3 { font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
+#equation-dialog pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#equation-dialog p { margin: 12px 0 0; color: var(--muted); }
+#equation-dialog p:empty { display: none; }
+.equation-symbol { padding: 0; border: 0; background: none; color: var(--trace); text-decoration: underline dotted; text-underline-offset: 3px; }
+.equation-symbol.active-symbol { background: color-mix(in srgb, var(--trace) 18%, var(--panel)); border-radius: 2px; }
+#equation-dialog .symbol-definition { block-size: 5.5rem; overflow-y: auto; padding: 8px 10px; border-left: 2px solid var(--trace); background: var(--bg); color: var(--ink); }
+#equation-dialog pre, #equation-dialog .equation-symbol { user-select: text; }
