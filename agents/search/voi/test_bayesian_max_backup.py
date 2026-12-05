@@ -4,7 +4,7 @@ from math import sqrt
 
 import numpy as np
 
-from .bayesian_max_backup import Evaluation, Node, Noise, Settings, Tree, backup_values, infer, log_likelihood
+from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree, backup_values, infer, log_likelihood
 
 
 class BayesianMaxBackupTest(unittest.TestCase):
@@ -54,6 +54,15 @@ class BayesianMaxBackupTest(unittest.TestCase):
         result = infer(tree, Settings(Noise(.005, .005), tolerance=1e-8, max_subdivisions=0))
         self.assertEqual(result.status, 'not_converged')
         self.assertIsNone(result.estimates)
+
+    def test_successor_ids_construct_the_same_actions(self):
+        evaluation = Evaluation(.62, (.1, -.4))
+        explicit = Node(evaluation=evaluation, actions=(ActionNode(2), ActionNode(1)))
+        self.assertEqual(explicit, Node((2, 1), evaluation))
+        self.assertEqual(explicit.children, (2, 1))
+        self.assertEqual(replace(explicit, evaluation=None).actions, explicit.actions)
+        with self.assertRaises(ValueError):
+            Node((1,), actions=(ActionNode(2),))
 
     def test_backups_use_tree_edges_not_storage_order(self):
         tree = Tree((Node((2,)), Node(), Node((3, 1)), Node((4,)), Node()))
