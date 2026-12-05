@@ -111,6 +111,7 @@
   <button id="open">Open</button>
   <button id="new">New file</button>
   <button class="primary" id="save">Save</button>
+  <button id="turn">Build turn →</button>
   <span id="status"></span>
 </header>
 <main>
@@ -377,6 +378,7 @@ $('browser-close').onclick = () => $('browser').close();
 $('open').onclick = () => openFile($('path').value.trim());
 $('new').onclick = () => guard() && update('/api/new', {}).then(() => (selected = 0, render()));
 $('save').onclick = save;
+$('turn').onclick = () => location.href = `/turn?fight=${selected}`;
 $('add').onclick = () => fights('add').then(() => (selected = doc.fights.length - 1, render()));
 $('duplicate').onclick = () => fights('duplicate', {fight: selected}).then(() => (selected += 1, render()));
 $('delete').onclick = () => doc.fights.length && confirm('Delete this fight?') && fights('delete', {fight: selected});

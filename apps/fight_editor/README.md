@@ -18,3 +18,8 @@ Edits live in `environments/combat/start_edits.py`; a new kind of edit is one fu
 The address bar holds the selected fight's values (`start_url.py`), e.g. `?encounter=CHAMP&hp=40&deck=BASH+*2,INFLAME`.
 Opening such a link selects that fight, or adds it; fields a link leaves out come from the starter fight. **Browse…**
 lists folders and `.jsonl` files on the server's machine, starting in this checkout's `runs/` (`--runs`).
+
+**Build turn →** (`/turn?fight=N&moves=…`) plays the selected fight from its start: click hand cards (then a monster,
+for targeted cards), potions and End turn; Undo and Reset step back. Moves are action bits as `combat_inspector`'s
+`moves` takes them, forced moves left out. It runs `build/main/apps/fight_editor/fight_editor_step`
+(`cmake --build build/main --target fight_editor_step`; `--step` for another binary).
