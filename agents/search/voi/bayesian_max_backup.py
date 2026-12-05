@@ -1,7 +1,7 @@
 """Deterministic tree model and adaptive binary reference posterior."""
 
 from dataclasses import dataclass, field
-from math import hypot, isfinite, log, pi, sqrt
+from math import hypot, isclose, isfinite, log, pi, sqrt
 
 import numpy as np
 from scipy.integrate import cubature, quad_vec
@@ -13,11 +13,22 @@ class Evaluation:
     logits: tuple[float, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class ActionNode:
-    """A deterministic transition; its value is its successor state's value."""
+    outcomes: tuple[tuple[int, float], ...]  # (successor state ID, probability)
 
-    successor: int
+    def __init__(self, successor: int | None = None, *, outcomes: tuple[tuple[int, float], ...] | None = None):
+        if (successor is None) == (outcomes is None):
+            raise ValueError('specify either one successor or weighted outcomes')
+        weights = {}
+        for child, weight in ((successor, 1.),) if outcomes is None else outcomes:
+            if not isinstance(child, int) or not isfinite(weight) or weight <= 0:
+                raise ValueError('expected integer outcome IDs and positive finite probabilities')
+            weights[child] = weights.get(child, 0.) + weight
+        total = sum(weights.values())
+        if not isclose(total, 1.):
+            raise ValueError('outcome probabilities must sum to one')
+        object.__setattr__(self, 'outcomes', tuple((child, weight / total) for child, weight in weights.items()))
 
 
 @dataclass(frozen=True, init=False)
@@ -34,7 +45,7 @@ class Node:
 
     @property
     def children(self) -> tuple[int, ...]:
-        return tuple(action.successor for action in self.actions)
+        return tuple(child for action in self.actions for child, _ in action.outcomes)
 
 
 @dataclass(frozen=True)
@@ -112,9 +123,10 @@ def backup_values(tree: Tree, leaf_values):
     values = np.empty((*leaves.shape[:-1], len(tree.nodes)))
     values[..., list(tree.leaves)] = leaves
     for node_id in reversed(tree.order):
-        children = tree.nodes[node_id].children
-        if children:
-            values[..., node_id] = values[..., list(children)].max(axis=-1)
+        actions = tree.nodes[node_id].actions
+        if actions:
+            means = [sum(weight * values[..., child] for child, weight in action.outcomes) for action in actions]
+            values[..., node_id] = np.maximum.reduce(means)
     return values
 
 
@@ -194,6 +206,8 @@ def _prior_coordinates(tree, points, settings):
 
 def infer(tree: Tree, settings: Settings) -> InferenceResult:
     """Estimate every node under one joint posterior, or report non-convergence."""
+    if any(len(action.outcomes) > 1 for node in tree.nodes for action in node.actions):
+        raise ValueError('chance actions require grid inference')
     if any(len(node.children) > 2 for node in tree.nodes):
         raise ValueError('adaptive inference expects at most two children per node')
     dimensions = len(tree.leaves)

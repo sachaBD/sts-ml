@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bayesian max-backup tree</title>
+<style>
+  :root {
+    --ink: #1d2433; --muted: #7a8396; --line: #e3e7ee; --bg: #f5f7fa; --accent: #3b6cf6;
+    --accent-soft: #d5e0fd; --up: #1f8a4c; --down: #d0531c; --bad: #c62828;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; height: 100vh; display: grid; grid-template-columns: 1fr 320px;
+    font: 13px/1.4 Inter, system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg);
+  }
+  #canvas {
+    overflow: auto; padding: 32px; cursor: grab; touch-action: none;
+    background-image: radial-gradient(#dde2ea 1px, transparent 1px); background-size: 18px 18px;
+  }
+  #canvas.panning, #canvas.panning * { cursor: grabbing; user-select: none; }
+  aside { background: #fff; border-left: 1px solid var(--line); padding: 18px; overflow: auto; }
+  section { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  section:last-child { border-bottom: 0; }
+  h2 { margin: 0 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .row > span { width: 44px; color: var(--muted); }
+  #state-logits { margin-top: 12px; }
+  #state-logits .row > span { width: 84px; }
+  .hint { color: var(--muted); }
+  #posterior-plot { display: block; width: 100%; }
+  #posterior-plot text { font-size: 10px; fill: var(--muted); }
+  #posterior-plot .bins { fill: var(--accent-soft); stroke: var(--accent); stroke-width: .4; }
+  #posterior-plot .mean { stroke: var(--accent); stroke-dasharray: 4 3; }
+  #posterior-plot .axis { stroke: var(--line); }
+  input[type=number] {
+    width: 84px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+    font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
+  }
+  input[type=number]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  button {
+    padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff;
+    font: inherit; color: var(--ink); cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #c3cbd8; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  #status { display: flex; justify-content: space-between; align-items: center; }
+  #status-text { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #e8f5ee; color: var(--up); }
+  #status-text.busy { background: #eef1f5; color: var(--muted); }
+  #status-text.bad { background: #fdecea; color: var(--bad); }
+  details summary { cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  details .row > span { width: 110px; }
+  textarea {
+    width: 100%; height: 150px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); white-space: pre;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  svg { overflow: visible; font-variant-numeric: tabular-nums; }
+  #tree { display: block; margin: 0 auto; transform-origin: top left; }
+  .card { cursor: pointer; transition: opacity .15s; }
+  .card .bg { fill: #fff; stroke: var(--line); filter: drop-shadow(0 1px 3px rgba(20, 30, 50, .08)); }
+  .card:hover .bg { stroke: #b9c3d3; }
+  .card.selected .bg { stroke: var(--accent); stroke-width: 2; }
+  .card.unobserved .bg { stroke-dasharray: 5 4; fill: #fafbfc; }
+  .card.action .bg { fill: #eef4ff; stroke-dasharray: none; }
+  .card .add-particle, .card .add-action { padding: 3px 9px; color: var(--accent); }
+  .card .delete-card { width: 22px; height: 22px; padding: 0; color: var(--muted); }
+  .card .delete-card:hover:not(:disabled) { color: var(--bad); }
+  .busy-tree .card { opacity: .55; }
+  .id { font-weight: 600; } .v { fill: var(--muted); }
+  .mu, .sd { font-size: 15px; font-weight: 600; }
+  .delta { font-size: 11px; } .up { fill: var(--up); } .down { fill: var(--down); } .new { fill: var(--muted); }
+  .edge { fill: none; stroke: #c3cbd8; stroke-width: 1.5; }
+  .chip rect { fill: #fff; stroke: var(--line); } .chip text { font-size: 11px; fill: var(--muted); }
+</style>
+</head>
+<body>
+<div id="canvas"><svg id="tree"></svg></div>
+<aside>
+  <section id="status">
+    <span id="status-text" class="busy">empty</span>
+    <div><button id="reset-view" disabled>Reset view</button> <button id="undo">Undo</button></div>
+  </section>
+
+  <div class="row" aria-label="Tree zoom">
+    <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+    <output id="zoom-level" aria-live="polite">100%</output>
+    <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+  </div>
+
+  <section id="edit">
+    <h2 id="edit-title"></h2>
+    <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
+    <div class="row" id="edit-logit-row"><span>logit</span><input type="number" id="edit-logit" step="0.1"></div>
+    <div id="state-logits" hidden>
+      <h2>Action logits</h2>
+      <div id="state-logit-fields"></div>
+    </div>
+    <div class="row"><button id="delete" class="danger">Delete subtree</button></div>
+  </section>
+
+  <section id="posterior" hidden>
+    <h2>Posterior value distribution</h2>
+    <svg id="posterior-plot" viewBox="0 0 280 108" role="img"></svg>
+  </section>
+
+  <section id="add">
+    <h2 id="add-title"></h2>
+    <div class="row" id="add-logit-row"><span>logit</span><input type="number" id="add-logit" step="0.1" value="1.0"></div>
+    <div class="row" id="add-value-row"><span>v</span><input type="number" id="add-value" min="0" max="1" step="0.01" placeholder="unobs."></div>
+    <div class="row"><button id="add-button" class="primary" disabled>Add</button></div>
+  </section>
+
+  <section>
+    <h2>Tree</h2>
+    <textarea id="text" spellcheck="false"></textarea>
+    <div class="row"><button id="load" class="primary">Load</button><button id="copy">Copy</button></div>
+  </section>
+
+  <section>
+    <details>
+      <summary>Settings</summary>
+      <div class="row"><span>shared_sd</span><input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></div>
+      <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></div>
+      <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></div>
+      <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
+      <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
+    </details>
+  </section>
+</aside>
+<script>
+const DEFAULT_LOGIT = 1.0;
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
+const $ = id => document.getElementById(id);
+const fmt = (x, d = 3) => x.toFixed(d);
+const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
+// Blank means unobserved (null); anything else must be a value in [0, 1].
+const readValue = text => text.trim() === '' ? null : (isValue(parseFloat(text)) ? parseFloat(text) : undefined);
+const observed = id => !!nodes[id] && !nodes[id].action && nodes[id].value !== null;
+const parentState = n => nodes[n.parent]?.action ? nodes[n.parent].parent : n.parent;
+
+// State cards carry observations, action cards carry policy logits.
+let nodes = {}, nextId = 0, selected = null;
+let estimates = {}, previous = {}, seq = 0, posteriorCurrent = false;
+const undoStack = [];
+
+const snapshot = () => undoStack.push(JSON.stringify({nodes, nextId, selected}));
+
+// The URL query holds the settings and the tree text, so a reload or a shared link restores both.
+function syncUrl() {
+  const query = new URLSearchParams(SETTINGS.map(k => [k, $(k).value]));
+  if (0 in nodes) query.set('tree', serializeTree());
+  history.replaceState(null, '', '?' + query);
+}
+
+function loadUrl() {
+  const query = new URLSearchParams(location.search);
+  for (const k of SETTINGS) if (query.has(k)) $(k).value = query.get(k);
+  if (!query.has('tree')) return;
+  try {
+    const result = deserialize(query.get('tree'));
+    nodes = result.parsed; nextId = result.count; selected = result.count ? 0 : null;
+  } catch (e) { setStatus(e.message, 'bad'); }
+}
+
+async function infer() {
+  const mine = ++seq;
+  posteriorCurrent = false;
+  syncUrl();
+  if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
+  const cards = Object.values(nodes);
+  const problems = cards.flatMap(n => n.action
+    ? (observed(n.parent) && n.logit === null ? [`Action #${n.id} needs a logit`] : [])
+    : (n.parent !== null && n.value !== null && !observed(parentState(n)) ? [`#${n.id} is observed under an unobserved state`] : []));
+  if (problems.length) { setStatus(problems.join(' · '), 'bad'); render(); return; }
+  const order = cards.filter(n => !n.action).map(n => n.id);
+  const index = Object.fromEntries(order.map((id, i) => [id, i]));
+  const request = {
+    nodes: order.map(id => ({value: nodes[id].value,
+      actions: nodes[id].children.map(a => nodes[a].children.map(c => index[c])),
+      logits: observed(id) ? nodes[id].children.map(a => nodes[a].logit) : null})),
+    settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
+  };
+  setStatus('inferring…', 'busy');
+  $('tree').classList.add('busy-tree');
+  render();
+  let body;
+  try { body = await (await fetch('/infer', {method: 'POST', body: JSON.stringify(request)})).json(); }
+  catch (e) { body = {error: String(e)}; }
+  if (mine !== seq) return;
+  $('tree').classList.remove('busy-tree');
+  if (body.estimates) {
+    posteriorCurrent = true;
+    previous = estimates;
+    estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
+    order.forEach((id, i) => nodes[id].children.forEach((a, j) => { estimates[a] = body.actions[i][j]; }));
+    setStatus(`${fmt(body.seconds, 2)} s`, '');
+  } else setStatus(body.error, 'bad');
+  render();
+}
+
+function setStatus(text, cls) { $('status-text').textContent = text; $('status-text').className = cls; }
+
+function layout() {
+  const pos = {};
+  let leaf = 0;
+  (function place(id, depth) {
+    const n = nodes[id];
+    n.children.forEach(c => place(c, depth + 1));
+    const x = n.children.length ? n.children.reduce((s, c) => s + pos[c].x, 0) / n.children.length : leaf++;
+    pos[id] = {x, depth};
+  })(0, 0);
+  return pos;
+}
+
+function delta(e, p, key, x, anchor) {
+  if (!p) return `<text x="${x}" y="64" class="delta new" text-anchor="${anchor}">new</text>`;
+  const d = e[key] - p[key];
+  if (Math.abs(d) < 5e-4) return `<text x="${x}" y="64" class="delta new" text-anchor="${anchor}">±0</text>`;
+  return `<text x="${x}" y="64" class="delta ${d > 0 ? 'up' : 'down'}" text-anchor="${anchor}">${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}</text>`;
+}
+
+function canDelete(id) {
+  const n = nodes[id];
+  const parent = nodes[n?.parent];
+  return !!n && (!parent?.action || parent.children.length > 1);
+}
+
+function renderTree() {
+  const svg = $('tree');
+  if (!(0 in nodes)) { svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.innerHTML = ''; return; }
+  const W = 176, H = 96, GX = 204, GY = 168;
+  const cardHeight = H + 34;
+  const pos = layout(), ids = Object.keys(nodes).map(Number);
+  const X = id => pos[id].x * GX, Y = id => pos[id].depth * GY;
+  let edges = '', cards = '';
+  for (const id of ids) for (const c of nodes[id].children) {
+    const x1 = X(id) + W / 2, y1 = Y(id) + cardHeight, x2 = X(c) + W / 2, y2 = Y(c), my = (y1 + y2) / 2;
+    edges += `<path class="edge" d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}"/>`;
+    const label = nodes[id].action && nodes[id].children.length > 1 ? `1/${nodes[id].children.length}` :
+      (observed(id) && nodes[c].logit !== null ? `logit ${Number(nodes[c].logit.toPrecision(4))}` : '');
+    if (!label) continue;
+    const cw = label.length * 6 + 12, cx = (x1 + x2) / 2;
+    edges += `<g class="chip"><rect x="${cx - cw / 2}" y="${my - 10}" width="${cw}" height="20" rx="10"/>`
+           + `<text x="${cx}" y="${my + 4}" text-anchor="middle">${label}</text></g>`;
+  }
+  for (const id of ids) {
+    const n = nodes[id], e = estimates[id], p = previous[id];
+    const label = n.action ? 'Action' : 'State';
+    const detail = n.action ? `${n.children.length} ${n.children.length === 1 ? 'particle' : 'particles'}` : n.value === null ? 'unobserved' : 'v ' + fmt(n.value, 2);
+    let t = `<text x="14" y="22" class="id">${label} #${id}</text><text x="${W - 36}" y="22" class="v" text-anchor="end">${detail}</text>`;
+    if (e) {
+      const bx = v => 14 + Math.min(1, Math.max(0, v)) * (W - 28);
+      t += `<text x="14" y="46" class="mu">μ ${fmt(e.mean)}</text><text x="${W - 14}" y="46" class="sd" text-anchor="end">σ ${fmt(e.sd)}</text>`
+         + delta(e, p, 'mean', 14, 'start') + delta(e, p, 'sd', W - 14, 'end')
+         + `<rect x="14" y="77" width="${W - 28}" height="6" rx="3" fill="#eef0f4"/>`
+         + `<rect x="${bx(e.mean - e.sd)}" y="77" width="${bx(e.mean + e.sd) - bx(e.mean - e.sd)}" height="6" rx="3" fill="var(--accent-soft)"/>`
+         + `<rect x="${bx(e.mean) - 1}" y="73" width="2" height="14" rx="1" fill="var(--accent)"/>`
+         + (n.action || n.value === null ? '' : `<path d="M${bx(n.value) - 4},73 L${bx(n.value) + 4},73 L${bx(n.value)},78 Z" fill="var(--ink)"/>`);
+    }
+    const deleteLabel = canDelete(id) ? `Delete ${label.toLowerCase()} #${id} and its subtree` : 'Delete the parent action to remove its only particle';
+    t += `<foreignObject x="${W - 30}" y="7" width="22" height="22">`
+       + `<button class="delete-card" type="button" title="${deleteLabel}" aria-label="${deleteLabel}"${canDelete(id) ? '' : ' disabled'}>×</button></foreignObject>`;
+    const childKind = n.action ? 'particle' : 'action';
+    t += `<foreignObject x="14" y="${H}" width="${W - 28}" height="30">`
+       + `<button class="add-${childKind}" type="button">+ Add ${childKind}</button></foreignObject>`;
+    cards += `<g class="card${id === selected ? ' selected' : ''}${n.action ? ' action' : n.value === null ? ' unobserved' : ''}" data-id="${id}" transform="translate(${X(id)},${Y(id)})">`
+           + `<rect class="bg" width="${W}" height="${cardHeight}" rx="10"/>${t}</g>`;
+  }
+  svg.setAttribute('width', Math.max(...ids.map(i => X(i))) + W);
+  svg.setAttribute('height', Math.max(...ids.map(i => Y(i) + cardHeight)) + 4);
+  svg.innerHTML = edges + cards;
+}
+
+function renderPosterior() {
+  const e = posteriorCurrent && estimates[selected];
+  $('posterior').hidden = !e?.mass?.length;
+  if ($('posterior').hidden) return;
+  const x = 10, width = 260, top = 20, base = 86;
+  const binWidth = width / e.mass.length;
+  const peak = Math.max(...e.mass);
+  const bars = e.mass.map((mass, i) => {
+    const h = (base - top) * mass / peak;
+    return `M${x + i * binWidth},${base}v${-h}h${binWidth}v${h}z`;
+  }).join('');
+  const mean = x + e.mean * width;
+  const plot = $('posterior-plot');
+  plot.setAttribute('aria-label', `Posterior value from 0 to 1, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
+  plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
+    + `<path class="mean" d="M${mean},${top}V${base}"/>`
+    + `<text x="${x}" y="12">Peak ${fmt(100 * peak, 1)}% per bin</text>`
+    + `<text x="${x + width}" y="12" text-anchor="end">μ ${fmt(e.mean)} · σ ${fmt(e.sd)}</text>`
+    + `<text x="${x}" y="101">0</text><text x="${x + width / 2}" y="101" text-anchor="middle">0.5</text>`
+    + `<text x="${x + width}" y="101" text-anchor="end">1</text>`;
+}
+
+function renderPanel() {
+  const n = nodes[selected];
+  $('edit').hidden = !n;
+  if (n) {
+    $('edit-title').textContent = `${n.action ? 'Action' : 'State'} #${selected}`;
+    $('edit-value-row').hidden = !!n.action;
+    $('edit-value').value = n.value ?? '';
+    $('edit-range').value = n.value ?? 0;
+    $('edit-range').disabled = n.value === null;
+    $('edit-logit-row').hidden = !n.action || !observed(n.parent);
+    $('edit-logit').value = n.logit ?? '';
+    $('state-logits').hidden = !!n.action || !n.children.length;
+    if (!$('state-logits').hidden) {
+      $('state-logit-fields').innerHTML = observed(selected) ? n.children.map(id =>
+        `<label class="row"><span>Action #${id}</span><input type="number" step="0.1" data-action="${id}" value="${nodes[id].logit ?? ''}"></label>`
+      ).join('') : '<div class="hint">Set a state value to edit its action logits.</div>';
+    }
+    $('delete').disabled = !canDelete(selected);
+  }
+  $('add-title').textContent = !n ? 'Root state' : n.action ? `Particles for action #${selected}` : `Actions at state #${selected}`;
+  $('add-button').textContent = !n ? 'Add root' : n.action ? 'Add particle' : 'Add action';
+  $('add-logit-row').hidden = !observed(selected);
+  $('add-value-row').hidden = !!n && !observed(n.action ? n.parent : selected);
+  validateAdd();
+  $('undo').disabled = !undoStack.length;
+}
+
+function validateAdd() {
+  const okLogit = $('add-logit-row').hidden || Number.isFinite(parseFloat($('add-logit').value));
+  $('add-button').disabled = !(okLogit && ($('add-value-row').hidden || readValue($('add-value').value) !== undefined));
+}
+
+function render() {
+  renderTree();
+  renderPanel();
+  renderPosterior();
+  if (document.activeElement !== $('text')) $('text').value = serialize();
+}
+
+// The text format alternates state and action lines; old state-only trees still load.
+function serialize() {
+  return ['settings ' + SETTINGS.map(k => `${k}=${$(k).value}`).join(' '), serializeTree()].join('\n');
+}
+
+function serializeTree() {
+  const lines = [];
+  if (0 in nodes) (function walk(id, depth) {
+    const n = nodes[id];
+    const fields = n.action ? 'action' + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
+    lines.push('  '.repeat(depth) + fields);
+    n.children.forEach(c => walk(c, depth + 1));
+  })(0, 0);
+  return lines.join('\n');
+}
+
+function append(collection, id, parent, fields) {
+  collection[id] = {id, parent, children: [], ...fields};
+  if (parent !== null) collection[parent].children.push(id);
+  return id;
+}
+
+function deserialize(text) {
+  const parsed = {}, settings = {}, stack = [];
+  let count = 0;
+  text.split('\n').forEach((line, i) => {
+    const fail = msg => { throw new Error(`line ${i + 1}: ${msg}`); };
+    if (!line.trim()) return;
+    const [head, ...rest] = line.trim().split(/\s+/);
+    if (head === 'settings') {
+      for (const pair of rest) {
+        const [k, x] = pair.split('=');
+        if (!SETTINGS.includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad setting ${pair}`);
+        settings[k] = x;
+      }
+      return;
+    }
+    const fields = {};
+    for (const pair of [head, ...rest]) {
+      const [k, x] = pair.split('=');
+      if (k === 'v' && x === '?') { fields.v = null; continue; }
+      if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; continue; }
+      if (!['v', 'logit'].includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad field ${pair}`);
+      fields[k] = parseFloat(x);
+    }
+    const indent = line.length - line.trimStart().length;
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+    let parent = stack.length ? stack[stack.length - 1].id : null;
+    if (parent === null && count) fail('only one root');
+    const addAction = () => {
+      if (parent === null || parsed[parent].action || 'v' in fields && fields.action) fail('action must be under a state');
+      if ((parsed[parent].value !== null) !== ('logit' in fields)) fail('an action needs a logit only under an observed state');
+      return append(parsed, count++, parent, {action: true, logit: fields.logit ?? null});
+    };
+    if (fields.action) {
+      stack.push({indent, id: addAction()});
+      return;
+    }
+    if (!('v' in fields) || (fields.v !== null && !isValue(fields.v))) fail('v must be ? or in [0, 1]');
+    if (parent !== null && !parsed[parent].action) parent = addAction();
+    else if ('logit' in fields) fail('logit belongs on an action');
+    if (parent !== null && parsed[parsed[parent].parent].value === null && fields.v !== null) fail('observed outcome under unobserved state');
+    stack.push({indent, id: append(parsed, count++, parent, {value: fields.v})});
+  });
+  for (const n of Object.values(parsed)) {
+    if (n.action && !n.children.length) throw new Error(`action #${n.id} needs at least one particle`);
+  }
+  return {parsed, settings, count};
+}
+
+function appendAction(state, logit, value) {
+  const action = append(nodes, nextId++, state, {action: true, logit});
+  append(nodes, nextId++, action, {value});
+  return action;
+}
+
+function addNode() {
+  if ($('add-button').disabled) return;
+  snapshot();
+  const parent = nodes[selected] ? selected : null;
+  const value = $('add-value-row').hidden ? null : readValue($('add-value').value);
+  if (parent !== null && !nodes[parent].action) {
+    appendAction(parent, observed(parent) ? parseFloat($('add-logit').value) : null, value);
+  } else {
+    const id = append(nodes, nextId++, parent, {value});
+    if (parent === null) selected = id;
+  }
+  $('add-logit').value = DEFAULT_LOGIT.toFixed(1);
+  $('add-value').value = '';
+  infer();
+  $($('add-logit-row').hidden ? 'add-value' : 'add-logit').focus();
+}
+
+const canvas = $('canvas');
+const view = {x: 0, y: 0, scale: 1};
+const MIN_ZOOM = .25, MAX_ZOOM = 3, ZOOM_STEP = 1.25;
+let drag = null;
+
+function updateResetView() {
+  $('reset-view').disabled = view.x === 0 && view.y === 0 && view.scale === 1
+    && canvas.scrollLeft === 0 && canvas.scrollTop === 0;
+}
+
+function moveView(x, y, scale = view.scale) {
+  Object.assign(view, {x, y, scale});
+  $('tree').style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  canvas.style.backgroundPosition = `${x}px ${y}px`;
+  const level = `${Math.round(scale * 100)}%`;
+  if ($('zoom-level').value !== level) $('zoom-level').value = level;
+  $('zoom-out').disabled = scale === MIN_ZOOM;
+  $('zoom-in').disabled = scale === MAX_ZOOM;
+  updateResetView();
+}
+
+function zoomAt(scale, x, y) {
+  scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
+  if (scale === view.scale) return;
+  const tree = $('tree').getBoundingClientRect();
+  const shift = 1 - scale / view.scale;
+  moveView(view.x + (x - tree.left) * shift, view.y + (y - tree.top) * shift, scale);
+}
+
+function zoomCenter(factor) {
+  const bounds = canvas.getBoundingClientRect();
+  zoomAt(view.scale * factor, bounds.left + canvas.clientWidth / 2, bounds.top + canvas.clientHeight / 2);
+}
+
+$('zoom-in').onclick = () => zoomCenter(ZOOM_STEP);
+$('zoom-out').onclick = () => zoomCenter(1 / ZOOM_STEP);
+canvas.addEventListener('wheel', ev => {
+  if (!(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault();
+  if (!drag && ev.deltaY) zoomAt(view.scale * ZOOM_STEP ** -Math.sign(ev.deltaY), ev.clientX, ev.clientY);
+}, {passive: false});
+
+canvas.addEventListener('pointerdown', ev => {
+  if (drag || !(ev.button === 1 || (ev.button === 0 && !ev.target.closest('.card')))) return;
+  ev.preventDefault();
+  drag = {id: ev.pointerId, x: ev.clientX - view.x, y: ev.clientY - view.y};
+  canvas.setPointerCapture(ev.pointerId);
+  canvas.classList.add('panning');
+});
+canvas.addEventListener('pointermove', ev => {
+  if (drag?.id === ev.pointerId) moveView(ev.clientX - drag.x, ev.clientY - drag.y);
+});
+canvas.addEventListener('lostpointercapture', ev => {
+  if (drag?.id !== ev.pointerId) return;
+  drag = null;
+  canvas.classList.remove('panning');
+});
+canvas.addEventListener('scroll', updateResetView);
+$('reset-view').onclick = () => {
+  canvas.scrollTo(0, 0);
+  moveView(0, 0, 1);
+};
+
+$('tree').addEventListener('click', ev => {
+  const g = ev.target.closest('.card');
+  if (!g) return;
+  const id = Number(g.dataset.id);
+  if (ev.target.closest('.delete-card')) {
+    deleteSubtree(id);
+  } else if (ev.target.closest('.add-action')) {
+    snapshot();
+    selected = appendAction(id, observed(id) ? DEFAULT_LOGIT : null, null);
+    infer();
+    if (observed(id)) $('edit-logit').focus();
+  } else if (ev.target.closest('.add-particle')) {
+    snapshot();
+    selected = append(nodes, nextId++, id, {value: null});
+    infer();
+    $('edit-value').focus();
+  } else {
+    selected = id;
+    render();
+  }
+});
+$('add-logit').oninput = $('add-value').oninput = validateAdd;
+for (const id of ['add-logit', 'add-value']) $(id).onkeydown = ev => { if (ev.key === 'Enter') addNode(); };
+$('add-button').onclick = addNode;
+
+function setField(field, x, id = selected) {
+  if (field === 'value' ? x === undefined : !Number.isFinite(x)) { renderPanel(); return; }
+  const n = nodes[id];
+  if (n[field] === x) return;
+  snapshot();
+  n[field] = x;
+  if (field === 'value' && x !== null) {
+    n.children.forEach(action => { nodes[action].logit ??= DEFAULT_LOGIT; });
+  }
+  infer();
+}
+$('edit-value').onchange = ev => setField('value', readValue(ev.target.value));
+$('edit-range').oninput = ev => { $('edit-value').value = ev.target.value; };
+$('edit-range').onchange = ev => setField('value', parseFloat(ev.target.value));
+$('edit-logit').onchange = ev => setField('logit', parseFloat(ev.target.value));
+$('state-logit-fields').onchange = ev => setField('logit', parseFloat(ev.target.value), Number(ev.target.dataset.action));
+
+function deleteSubtree(gone) {
+  if (!canDelete(gone)) return;
+  snapshot();
+  const parent = nodes[gone].parent;
+  const drop = id => { nodes[id].children.forEach(drop); delete nodes[id]; };
+  if (parent !== null) nodes[parent].children = nodes[parent].children.filter(c => c !== gone);
+  drop(gone);
+  selected = parent;
+  if (parent === null) nextId = 0;
+  infer();
+}
+$('delete').onclick = () => deleteSubtree(selected);
+$('undo').onclick = () => {
+  ({nodes, nextId, selected} = JSON.parse(undoStack.pop()));
+  infer();
+};
+for (const k of SETTINGS) $(k).onchange = infer;
+$('load').onclick = () => {
+  let result;
+  try { result = deserialize($('text').value); } catch (e) { setStatus(e.message, 'bad'); return; }
+  snapshot();
+  nodes = result.parsed; nextId = result.count; selected = result.count ? 0 : null;
+  for (const [k, x] of Object.entries(result.settings)) $(k).value = x;
+  $('text').blur();
+  infer();
+};
+$('copy').onclick = () => { $('text').select(); document.execCommand('copy'); };
+loadUrl();
+infer();
+</script>
+</body>
+</html>
