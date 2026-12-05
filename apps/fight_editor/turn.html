@@ -18,7 +18,11 @@
   .piles-editor h3 .muted { font-weight: normal; }
   .pile { margin-bottom: 18px; }
   .pile .deck { min-height: 40px; border: 1px dashed var(--line); border-radius: 8px; padding: 6px; }
-  .playing-card .controls select { padding: 0 2px; font-size: 11px; }
+  .playing-card .remove { position: absolute; top: 2px; right: 2px; z-index: 1; background: rgba(255,255,255,.85);
+                          border-radius: 50%; width: 20px; height: 20px; padding: 0; }
+  .playing-card .controls { gap: 3px; }
+  .playing-card .controls .toggle { flex: 1; padding: 0; min-width: 0; }
+  .toggle:disabled { opacity: .3; cursor: default; }
   pre { margin: 0; font-size: 11px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 </style>
 </head>
@@ -104,18 +108,21 @@ function renderMonster(m, i) {
 }
 
 function renderPile(t, pile) {
-  const cards = t[pile];
-  const move = (i, to) => edit(u => u[to].push(...u[pile].splice(i, 1)));
+  const cards = t[pile], order = Object.keys(PILES), at = order.indexOf(pile);
+  const button = (label, tip, enabled, change) =>
+    h('button', {class: 'toggle', dataset: {tip}, disabled: !enabled, onclick: () => edit(change)}, label);
+  const toPile = (i, to) => u => u[to].push(...u[pile].splice(i, 1));
+  const swap = (i, j) => u => u[pile].splice(j, 0, ...u[pile].splice(i, 1));
   return h('div', {class: 'pile'}, h('h3', {}, PILES[pile], ' ', h('span', {class: 'muted'}, `${cards.length} cards`)),
     h('div', {class: 'deck'}, cards.map((c, i) => cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {},
+      h('button', {class: 'x remove', title: 'remove', onclick: () => edit(u => u[pile].splice(i, 1))}, '×'),
       h('div', {class: 'controls'},
         h('button', {class: `toggle${c.upgraded ? ' on' : ''}`, dataset: {tip: c.upgraded ? 'upgraded' : 'upgrade'},
                      onclick: () => edit(u => u[pile][i].upgraded = !c.upgraded)}, '+'),
-        i ? h('button', {class: 'toggle', dataset: {tip: 'move earlier'},
-                         onclick: () => edit(u => u[pile].splice(i - 1, 0, ...u[pile].splice(i, 1)))}, '↑') : null,
-        h('select', {title: 'move to', onchange: e => move(i, e.target.value)},
-          Object.keys(PILES).map(to => h('option', {value: to, selected: to === pile}, to))),
-        h('button', {class: 'x', dataset: {tip: 'remove'}, onclick: () => edit(u => u[pile].splice(i, 1))}, '×'))))));
+        button('v', `to ${order[at + 1] ?? ''}`, at + 1 < order.length, toPile(i, order[at + 1])),
+        button('^', `to ${order[at - 1] ?? ''}`, at > 0, toPile(i, order[at - 1])),
+        button('<', 'move left', i > 0, swap(i, i - 1)),
+        button('>', 'move right', i + 1 < cards.length, swap(i, i + 1)))))));
 }
 
 function render() {
