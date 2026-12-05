@@ -1,7 +1,6 @@
 #pragma once
 
-#include "agents/search/voi/bayesian_max_backup.hpp"
-
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <span>
@@ -49,6 +48,11 @@ std::vector<double> backup_values(const DeterministicTree&, std::span<const doub
 
 // Condition on the tree and logits, not on value observations.
 using LogLeafPrior = std::function<double(const DeterministicTree&, std::span<const double>)>;
+
+struct MaxBackupNoise {
+    double shared_sd;
+    double node_sd;
+};
 
 double log_weight(const DeterministicTree&, std::span<const double> leaf_values, double shared_offset,
                   const LogLeafPrior&, const MaxBackupNoise&);
