@@ -4,226 +4,107 @@
 <meta charset="utf-8">
 <title>Bayesian max-backup tree</title>
 <style>
-  body { font: 13px system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 1fr 340px; height: 100vh; color: #222; }
-  #canvas { overflow: auto; border-right: 1px solid #ddd; }
-  aside { overflow: auto; padding: 12px 14px; }
-  h3 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #555; }
-  label { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 6px; margin: 4px 0; }
-  input[type=number] { width: 90px; }
-  button { margin: 2px 4px 2px 0; }
-  #status { padding: 6px 8px; border-radius: 4px; background: #eef5ee; }
-  #status.bad { background: #fbeaea; color: #a00; }
-  #status.busy { background: #f4f4f4; color: #666; }
-  svg text { font-variant-numeric: tabular-nums; }
-  .node rect { fill: #fff; stroke: #999; }
-  .node.selected rect { stroke: #2463eb; stroke-width: 2; }
-  .node.unobserved rect { stroke-dasharray: 4 3; fill: #fafafa; }
-  #logit.unset::-webkit-slider-thumb { opacity: 0; }
-  #logit.unset::-moz-range-thumb { opacity: 0; }
-  .up { fill: #1a7f37; } .down { fill: #c2410c; } .muted { fill: #888; }
+  body { font: 14px system-ui, sans-serif; margin: 24px; color: #222; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 10px; border-bottom: 1px solid #eee; text-align: left; }
+  input { width: 70px; }
+  small { margin-left: 4px; }
+  .up { color: #1a7f37; } .down { color: #c2410c; }
+  #error { color: #a00; margin-top: 10px; }
 </style>
 </head>
 <body>
-<div id="canvas"><svg id="tree"></svg></div>
-<aside>
-  <div id="status" class="busy">…</div>
-
-  <h3>Selected node <span id="sel-id"></span></h3>
-  <label><span>Observed</span><input type="checkbox" id="observed"></label>
-  <label><span>Value <b id="value-text"></b></span><input type="range" id="value" min="0" max="1" step="0.01"></label>
-  <label id="logit-row"><span>Logit <b id="logit-text"></b></span><input type="range" id="logit" min="-5" max="5" step="0.1"></label>
-  <div>
-    <button id="add">Add child</button>
-    <button id="delete">Delete subtree</button>
-    <button id="undo">Undo</button>
-  </div>
-
-  <h3>Settings</h3>
-  <label><span>shared_sd</span><input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></label>
-  <label><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></label>
-  <label><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></label>
-  <label><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></label>
-  <label><span>tolerance</span><input type="number" id="tolerance" step="0.0001" min="0.00001" value="0.0005"></label>
-
-</aside>
+<table>
+  <thead><tr><th>node</th><th>logit</th><th>v</th><th>μ</th><th>σ</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<div id="error"></div>
 <script>
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'tolerance'];
 const $ = id => document.getElementById(id);
-const fmt = (x, d = 3) => x.toFixed(d);
-const signed = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(3);
+const nodes = {0: {id: 0, parent: null, children: [], value: null, logit: null}};
+let nextId = 1, addingTo = null, estimates = {}, previous = {}, seq = 0;
 
-// Nodes keep a stable id; the server sees them renumbered in breadth-first order.
-let nodes = {0: {id: 0, parent: null, children: [], observed: true, value: 0.5, logit: null}};
-let nextId = 1, selected = 0, requestSeq = 0;
-let estimates = {}, previous = {}, undoStack = [];
-
-function snapshot() {
-  undoStack.push(JSON.stringify({nodes, nextId, selected, settings: SETTINGS.map(k => $(k).value)}));
-}
-
-function serialize() {
-  const order = [0], index = {0: 0};
-  for (let i = 0; i < order.length; i++)
-    for (const c of nodes[order[i]].children) { index[c] = order.length; order.push(c); }
-  const payload = order.map(id => {
-    const n = nodes[id];
-    return {children: n.children.map(c => index[c]),
-            evaluation: n.observed ? {value: n.value, logits: n.children.map(c => nodes[c].logit)} : null};
-  });
-  return {order, payload};
-}
-
-async function update() {
-  const seq = ++requestSeq;
-  const missing = Object.values(nodes).filter(n => n.parent !== null && nodes[n.parent].observed && n.logit === null);
-  if (missing.length) {
-    $('status').className = 'bad';
-    $('status').textContent = 'logit needed: ' + missing.map(n => '#' + n.id).join(', ');
-    render();
-    return;
-  }
-  const {order, payload} = serialize();
-  const settings = Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)]));
-  $('status').className = 'busy';
-  $('status').textContent = 'inferring…';
-  render();
-  let body;
-  try {
-    const response = await fetch('/infer', {method: 'POST', body: JSON.stringify({nodes: payload, settings})});
-    body = await response.json();
-  } catch (e) { body = {error: String(e)}; }
-  if (seq !== requestSeq) return;
-  if (body.estimates) {
-    previous = estimates;
-    estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
-    $('status').className = '';
-    $('status').textContent = `${body.status} · ${body.subdivisions} subdivisions · ${fmt(body.seconds, 2)} s`;
-  } else {
-    $('status').className = 'bad';
-    $('status').textContent = body.error || `${body.status} after ${body.subdivisions} subdivisions`;
-  }
-  render();
-}
-
-function layout() {
-  const pos = {};
-  let leaf = 0;
-  (function place(id, depth) {
-    const n = nodes[id];
-    n.children.forEach(c => place(c, depth + 1));
-    const x = n.children.length ? n.children.reduce((s, c) => s + pos[c].x, 0) / n.children.length : leaf++;
-    pos[id] = {x, depth};
-  })(0, 0);
-  return pos;
+const valid = (field, x) => Number.isFinite(x) && (field === 'logit' || (x >= 0 && x <= 1));
+const num = x => x === null ? '' : x;
+function cell(e, p, key) {
+  if (!e) return '<td></td>';
+  const d = p ? e[key] - p[key] : 0;
+  const delta = p && Math.abs(d) >= 5e-4 ? `<small class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}</small>` : '';
+  return `<td>${e[key].toFixed(3)}${delta}</td>`;
 }
 
 function render() {
-  const W = 170, H = 78, GX = 190, GY = 120, PAD = 20;
-  const pos = layout();
-  const ids = Object.keys(nodes).map(Number);
-  const width = PAD * 2 + GX * (Math.max(...ids.map(i => pos[i].x)) + 1);
-  const height = PAD * 2 + GY * (Math.max(...ids.map(i => pos[i].depth)) + 1);
-  const X = id => PAD + pos[id].x * GX, Y = id => PAD + pos[id].depth * GY;
-  let s = '';
-  for (const id of ids) for (const c of nodes[id].children) {
-    s += `<line x1="${X(id) + W / 2}" y1="${Y(id) + H}" x2="${X(c) + W / 2}" y2="${Y(c)}" stroke="#bbb"/>`;
-    if (nodes[id].observed)
-      s += `<text x="${(X(id) + X(c)) / 2 + W / 2 + 4}" y="${(Y(id) + H + Y(c)) / 2}" class="${nodes[c].logit === null ? 'down' : 'muted'}">logit ${nodes[c].logit ?? '?'}</text>`;
-  }
-  for (const id of ids) {
-    const n = nodes[id], e = estimates[id], p = previous[id];
-    const cls = `node${id === selected ? ' selected' : ''}${n.observed ? '' : ' unobserved'}`;
-    let t = `<text x="8" y="16"><tspan font-weight="600">#${id}</tspan> ${n.observed ? 'obs ' + fmt(n.value, 2) : 'unobserved'}</text>`;
-    if (e) {
-      t += `<text x="8" y="34">μ ${fmt(e.mean)}   σ ${fmt(e.sd)}</text>`;
-      t += p ? `<text x="8" y="50"><tspan class="${p.mean <= e.mean ? 'up' : 'down'}">Δμ ${signed(e.mean - p.mean)}</tspan>`
-               + ` <tspan class="${p.sd <= e.sd ? 'up' : 'down'}">Δσ ${signed(e.sd - p.sd)}</tspan></text>`
-             : `<text x="8" y="50" class="muted">new</text>`;
-      // Posterior band on the [0, 1] win-probability axis.
-      const bx = v => 8 + Math.min(1, Math.max(0, v)) * (W - 16);
-      t += `<line x1="8" y1="64" x2="${W - 8}" y2="64" stroke="#ddd" stroke-width="6"/>`
-         + `<line x1="${bx(e.mean - e.sd)}" y1="64" x2="${bx(e.mean + e.sd)}" y2="64" stroke="#93b4f5" stroke-width="6"/>`
-         + `<line x1="${bx(e.mean)}" y1="59" x2="${bx(e.mean)}" y2="69" stroke="#2463eb" stroke-width="2"/>`;
-      if (n.observed) t += `<circle cx="${bx(n.value)}" cy="64" r="3" fill="none" stroke="#222"/>`;
-    }
-    s += `<g class="${cls}" transform="translate(${X(id)},${Y(id)})" data-id="${id}" style="cursor:pointer">`
-       + `<rect width="${W}" height="${H}" rx="6"/>${t}</g>`;
-  }
-  const svg = $('tree');
-  svg.setAttribute('width', width); svg.setAttribute('height', height);
-  svg.innerHTML = s;
-
-  const n = nodes[selected];
-  $('sel-id').textContent = '#' + selected;
-  $('observed').checked = n.observed;
-  $('value').value = n.value; $('value').disabled = !n.observed;
-  $('value-text').textContent = fmt(n.value, 2);
-  $('logit-row').style.display = n.parent === null ? 'none' : '';
-  $('logit').value = n.logit ?? 0;
-  $('logit').classList.toggle('unset', n.logit === null);
-  $('logit-text').textContent = n.logit === null ? '?' : fmt(n.logit, 1);
-  $('add').disabled = n.children.length >= 2;
-  $('delete').disabled = selected === 0;
-  $('undo').disabled = !undoStack.length;
+  const out = [];
+  (function walk(id, depth) {
+    const n = nodes[id], pad = `style="padding-left:${10 + depth * 24}px"`;
+    out.push(`<tr><td ${pad}>#${id}</td>`
+      + `<td>${n.parent === null ? '' : `<input type="number" step="0.1" data-id="${id}" data-field="logit" value="${num(n.logit)}">`}</td>`
+      + `<td><input type="number" step="0.01" min="0" max="1" data-id="${id}" data-field="value" value="${num(n.value)}"></td>`
+      + cell(estimates[id], previous[id], 'mean') + cell(estimates[id], previous[id], 'sd')
+      + `<td>${n.children.length < 2 && n.value !== null ? `<button data-add="${id}">+ child</button>` : ''}`
+      + `${id ? ` <button data-delete="${id}">×</button>` : ''}</td></tr>`);
+    n.children.forEach(c => walk(c, depth + 1));
+    if (addingTo === id)
+      out.push(`<tr><td style="padding-left:${10 + (depth + 1) * 24}px">new</td>`
+        + `<td><input type="number" step="0.1" id="new-logit"></td>`
+        + `<td><input type="number" step="0.01" min="0" max="1" id="new-value"></td>`
+        + `<td></td><td></td><td><button id="confirm" disabled>add</button> <button id="cancel">cancel</button></td></tr>`);
+  })(0, 0);
+  $('rows').innerHTML = out.join('');
 }
 
-$('tree').addEventListener('click', ev => {
-  const g = ev.target.closest('g[data-id]');
-  if (g) { selected = Number(g.dataset.id); render(); }
+async function infer() {
+  const mine = ++seq;
+  if (nodes[0].value === null) { render(); return; }
+  const order = [0], index = {0: 0};
+  for (let i = 0; i < order.length; i++)
+    for (const c of nodes[order[i]].children) { index[c] = order.length; order.push(c); }
+  const payload = order.map(id => ({value: nodes[id].value, children: nodes[id].children.map(c => index[c]),
+                                    logits: nodes[id].children.map(c => nodes[c].logit)}));
+  const body = await (await fetch('/infer', {method: 'POST', body: JSON.stringify(payload)})).json();
+  if (mine !== seq) return;
+  $('error').textContent = body.error || '';
+  if (body.estimates) {
+    previous = estimates;
+    estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
+  }
+  render();
+}
+
+$('rows').addEventListener('change', ev => {
+  const {id, field} = ev.target.dataset;
+  if (!field) return;
+  const x = parseFloat(ev.target.value);
+  if (!valid(field, x)) { render(); return; }
+  nodes[id][field] = x;
+  infer();
 });
-$('add').onclick = () => {
-  snapshot();
-  const parent = nodes[selected], id = nextId++;
-  nodes[id] = {id, parent: selected, children: [], observed: parent.observed, value: parent.value, logit: null};
-  parent.children.push(id);
-  selected = id;
-  update();
-};
-$('delete').onclick = () => {
-  snapshot();
-  const drop = id => { nodes[id].children.forEach(drop); delete nodes[id]; };
-  const parent = nodes[nodes[selected].parent], gone = selected;
-  parent.children = parent.children.filter(c => c !== gone);
-  drop(gone);
-  selected = parent.id;
-  update();
-};
-$('undo').onclick = () => {
-  const s = JSON.parse(undoStack.pop());
-  nodes = s.nodes; nextId = s.nextId; selected = s.selected;
-  SETTINGS.forEach((k, i) => { $(k).value = $(k).defaultValue = s.settings[i]; });
-  update();
-};
-$('observed').onchange = ev => {
-  snapshot();
-  nodes[selected].observed = ev.target.checked;
-  update();
-};
-$('value').oninput = ev => { $('value-text').textContent = fmt(+ev.target.value, 2); };
-$('value').onchange = ev => {
-  snapshot();
-  nodes[selected].value = parseFloat(ev.target.value);
-  update();
-};
-$('logit').oninput = ev => { $('logit-text').textContent = fmt(+ev.target.value, 1); };
-const setLogit = ev => {
-  if (nodes[selected].logit === parseFloat(ev.target.value)) return;
-  snapshot();
-  nodes[selected].logit = parseFloat(ev.target.value);
-  update();
-};
-$('logit').onchange = setLogit;
-// Releasing on the hidden thumb's position sets the logit without a change event.
-$('logit').onpointerup = setLogit;
-for (const k of SETTINGS) $(k).onchange = ev => {
-  // The input already shows the new value, so record the old one for undo.
-  const top = JSON.parse(JSON.stringify({nodes, nextId, selected, settings: SETTINGS.map(j => $(j).value)}));
-  top.settings[SETTINGS.indexOf(k)] = ev.target.defaultValue;
-  undoStack.push(JSON.stringify(top));
-  ev.target.defaultValue = ev.target.value;
-  update();
-};
-update();
+$('rows').addEventListener('input', () => {
+  if ($('confirm'))
+    $('confirm').disabled = !(valid('logit', parseFloat($('new-logit').value))
+                              && valid('value', parseFloat($('new-value').value)));
+});
+$('rows').addEventListener('click', ev => {
+  const t = ev.target;
+  if (t.dataset.add) { addingTo = Number(t.dataset.add); render(); $('new-logit').focus(); }
+  else if (t.id === 'cancel') { addingTo = null; render(); }
+  else if (t.id === 'confirm') {
+    const id = nextId++;
+    nodes[id] = {id, parent: addingTo, children: [],
+                 value: parseFloat($('new-value').value), logit: parseFloat($('new-logit').value)};
+    nodes[addingTo].children.push(id);
+    addingTo = null;
+    infer();
+  } else if (t.dataset.delete) {
+    const gone = Number(t.dataset.delete), parent = nodes[nodes[gone].parent];
+    const drop = id => { nodes[id].children.forEach(drop); delete nodes[id]; };
+    parent.children = parent.children.filter(c => c !== gone);
+    drop(gone);
+    if (!(addingTo in nodes)) addingTo = null;
+    infer();
+  }
+});
+render();
 </script>
 </body>
 </html>
