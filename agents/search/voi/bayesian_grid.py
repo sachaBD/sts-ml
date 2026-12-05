@@ -1,10 +1,12 @@
-"""Grid sum-product inference for deterministic trees of arbitrary arity."""
+"""Grid sum-product inference for trees with weighted chance outcomes."""
 
+from dataclasses import dataclass
 from math import hypot, sqrt
 
 import numpy as np
 
 from .bayesian_max_backup import Estimate, Settings, Tree
+from .bayesian_mean_backup import MeanBackup
 
 
 def _rescale(weights):
@@ -44,7 +46,7 @@ class _Fork:
         self.gap = np.maximum(0., gap)
         self.quadrature /= 1 - self.gap
         self.sd = settings.gap_sd
-        logits = node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.children)
+        logits = node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
         self.centers = settings.logit_gap_scale * np.asarray(logits)
 
     def winners(self, child_weights):
@@ -82,25 +84,48 @@ class _Fork:
         return result
 
 
+@dataclass(frozen=True)
+class GridDistributions:
+    values: tuple[float, ...]
+    states: tuple[tuple[float, ...], ...]
+    actions: tuple[tuple[tuple[float, ...], ...], ...]
+
+
+@dataclass(frozen=True)
+class GridPosterior:
+    states: tuple[Estimate, ...]
+    actions: tuple[tuple[Estimate, ...], ...]
+    distributions: GridDistributions | None = None
+
+
+def _summarize(values, weights, keep_distributions):
+    marginal = _rescale(weights).sum(axis=0)
+    marginal /= marginal.sum()
+    mean = float(marginal @ values)
+    estimate = Estimate(mean, sqrt(marginal @ (values - mean)**2))
+    return estimate, tuple(marginal.tolist()) if keep_distributions else ()
+
+
 def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 128,
                bias_bins: int = 128) -> tuple[Estimate, ...]:
-    """Return all node moments in node ID order; refine the grid to assess error.
+    """Return state moments in node ID order."""
+    return infer_grid_posterior(tree, settings, value_bins=value_bins, bias_bins=bias_bins).states
 
-    At each fork, sum over which child sets the maximum. Given that child
-    and its value, the other children factorize into winner-relative gap
-    kernels. Each kernel is Gaussian in the gap, divided by (1 - gap), as in
-    the binary reference. The first fork uses the resulting joint density;
-    later forks normalize it conditional on their maximum. This recovers
-    the reference prior for binary trees and defines a prior for wider ones.
-    Settings' adaptive tolerance and subdivision cap do not apply here.
-    """
+
+def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 128,
+                         bias_bins: int = 128, keep_distributions: bool = False) -> GridPosterior:
+    """Return state and action moments; refine the grid to assess numerical error."""
     if value_bins < 2 or bias_bins < 2:
         raise ValueError('expected at least two bins per grid axis')
     values = (np.arange(value_bins) + .5) / value_bins
     bias, bias_weight = _bias_grid(tree, settings.noise, bias_bins)
     shape = (len(bias), len(values))
-    first_fork = next((i for i in tree.order if len(tree.nodes[i].children) > 1), None)
-    up, likelihoods, normalizers = {}, {}, {}
+    first_fork = 0
+    # Only a chain of deterministic forced moves inherits the root fork prior.
+    while len(tree.nodes[first_fork].children) == len(tree.nodes[first_fork].actions) == 1:
+        first_fork = tree.nodes[first_fork].children[0]
+    up, likelihoods, normalizers, means = {}, {}, {}, {}
+    action_up = {}
     for i in reversed(tree.order):
         node = tree.nodes[i]
         likelihood = 1.
@@ -109,28 +134,45 @@ def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 128,
             log_weight = -.5 * residual**2
             likelihood = np.exp(log_weight - log_weight.max())
         likelihoods[i] = likelihood
-        children = node.children
-        if len(children) > 1:
+        messages = []
+        for j, action in enumerate(node.actions):
+            if len(action.outcomes) == 1:
+                messages.append(up[action.outcomes[0][0]])
+            else:
+                children, weights = zip(*action.outcomes)
+                mean = MeanBackup(weights, [up[c] for c in children])
+                means[i, j] = mean
+                messages.append(mean.upward)
+        action_up[i] = messages
+        if len(messages) > 1:
             fork = _Fork(values, node, settings, conditional=i != first_fork)
-            mass, normalizers[i] = fork.upward([up[c] for c in children])
+            mass, normalizers[i] = fork.upward(messages)
         else:
-            mass = up[children[0]] if children else np.ones(shape)
+            mass = messages[0] if messages else np.ones(shape)
         up[i] = _rescale(mass * likelihood)
 
     down = {0: np.broadcast_to(bias_weight, shape)}
-    estimates = [None] * len(tree.nodes)
+    states, actions = {}, {}
+    state_mass, action_mass = {}, {}
     for i in tree.order:
         outside = down.pop(i)
-        marginal = _rescale(outside * up[i]).sum(axis=0)
-        marginal /= marginal.sum()
-        mean = float(marginal @ values)
-        estimates[i] = Estimate(mean, sqrt(marginal @ (values - mean)**2))
+        states[i], state_mass[i] = _summarize(values, outside * up[i], keep_distributions)
         node = tree.nodes[i]
-        if len(node.children) == 1:
-            down[node.children[0]] = _rescale(outside * likelihoods[i])
-        elif node.children:
-            context = _rescale(outside * likelihoods[i] / normalizers[i])
+        if not node.actions:
+            actions[i] = action_mass[i] = ()
+            continue
+        context = _rescale(outside * likelihoods[i] / normalizers.get(i, 1.))
+        messages = (context,)
+        if len(node.actions) > 1:
             fork = _Fork(values, node, settings, conditional=i != first_fork)
-            messages = fork.downward(context, [up[c] for c in node.children])
-            down.update((c, _rescale(message)) for c, message in zip(node.children, messages))
-    return tuple(estimates)
+            messages = fork.downward(context, action_up[i])
+        actions[i], action_mass[i] = zip(*(_summarize(values, prior * likelihood, keep_distributions)
+                                           for prior, likelihood in zip(messages, action_up[i])))
+        for j, (action, message) in enumerate(zip(node.actions, messages)):
+            outcome_messages = means[i, j].downward(message) if (i, j) in means else (message,)
+            for (child, _), outcome_message in zip(action.outcomes, outcome_messages):
+                down[child] = _rescale(outcome_message)
+    ids = range(len(states))
+    distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
+                                       tuple(action_mass[i] for i in ids)) if keep_distributions else None)
+    return GridPosterior(tuple(states[i] for i in ids), tuple(actions[i] for i in ids), distributions)
