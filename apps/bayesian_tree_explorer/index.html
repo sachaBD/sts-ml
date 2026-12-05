@@ -18,6 +18,8 @@
   .node rect { fill: #fff; stroke: #999; }
   .node.selected rect { stroke: #2463eb; stroke-width: 2; }
   .node.unobserved rect { stroke-dasharray: 4 3; fill: #fafafa; }
+  #logit.unset::-webkit-slider-thumb { opacity: 0; }
+  #logit.unset::-moz-range-thumb { opacity: 0; }
   .up { fill: #1a7f37; } .down { fill: #c2410c; } .muted { fill: #888; }
 </style>
 </head>
@@ -29,7 +31,7 @@
   <h3>Selected node <span id="sel-id"></span></h3>
   <label><span>Observed</span><input type="checkbox" id="observed"></label>
   <label><span>Value <b id="value-text"></b></span><input type="range" id="value" min="0" max="1" step="0.01"></label>
-  <label id="logit-row"><span>Logit under parent</span><input type="number" id="logit" step="0.5"></label>
+  <label id="logit-row"><span>Logit <b id="logit-text"></b></span><input type="range" id="logit" min="-5" max="5" step="0.1"></label>
   <div>
     <button id="add">Add child</button>
     <button id="delete">Delete subtree</button>
@@ -157,7 +159,9 @@ function render() {
   $('value').value = n.value; $('value').disabled = !n.observed;
   $('value-text').textContent = fmt(n.value, 2);
   $('logit-row').style.display = n.parent === null ? 'none' : '';
-  $('logit').value = n.logit ?? '';
+  $('logit').value = n.logit ?? 0;
+  $('logit').classList.toggle('unset', n.logit === null);
+  $('logit-text').textContent = n.logit === null ? '?' : fmt(n.logit, 1);
   $('add').disabled = n.children.length >= 2;
   $('delete').disabled = selected === 0;
   $('undo').disabled = !undoStack.length;
@@ -201,12 +205,16 @@ $('value').onchange = ev => {
   nodes[selected].value = parseFloat(ev.target.value);
   update();
 };
-$('logit').onchange = ev => {
+$('logit').oninput = ev => { $('logit-text').textContent = fmt(+ev.target.value, 1); };
+const setLogit = ev => {
+  if (nodes[selected].logit === parseFloat(ev.target.value)) return;
   snapshot();
-  const v = parseFloat(ev.target.value);
-  nodes[selected].logit = Number.isFinite(v) ? v : null;
+  nodes[selected].logit = parseFloat(ev.target.value);
   update();
 };
+$('logit').onchange = setLogit;
+// Releasing on the hidden thumb's position sets the logit without a change event.
+$('logit').onpointerup = setLogit;
 for (const k of SETTINGS) $(k).onchange = ev => {
   // The input already shows the new value, so record the old one for undo.
   const top = JSON.parse(JSON.stringify({nodes, nextId, selected, settings: SETTINGS.map(j => $(j).value)}));
