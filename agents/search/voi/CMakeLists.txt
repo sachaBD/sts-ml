@@ -1,4 +1,4 @@
-add_library(bayesian_max_backup STATIC bayesian_max_backup.cpp)
+add_library(bayesian_max_backup STATIC bayesian_max_backup.cpp forced_root_backup.cpp)
 target_include_directories(bayesian_max_backup PUBLIC "${PROJECT_SOURCE_DIR}")
 target_compile_options(bayesian_max_backup PRIVATE -Wall -Wextra -Wpedantic)
 
