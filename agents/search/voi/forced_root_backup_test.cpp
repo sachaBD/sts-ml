@@ -1,12 +1,40 @@
 #include "agents/search/voi/bayesian_max_backup.hpp"
 
+#include <gtest/gtest.h>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace stsrl::search::voi {
 namespace {
+
+// Numerical reference for the documented four-node example, not a tree API.
+struct ForcedRootObservations {
+    std::optional<double> root;
+    double fork;
+    std::array<std::optional<double>, 2> leaves;
+};
+
+// Gaussian parameters before truncating the signed gap (leaf 1 minus leaf 2) to [-1, 1].
+// The caller supplies these from the policy logits. Given the gap, the leaf average is uniform
+// over the feasible interval.
+struct GapPrior {
+    double center;
+    double scale;
+};
+
+struct ValueMoments {
+    double mean;
+    double sd;
+};
+
+struct ForcedRootPosterior {
+    ValueMoments root_and_fork;
+    std::array<ValueMoments, 2> leaves;
+};
 
 struct ObservationLikelihood {
     // Distances in the order root, fork, first leaf, second leaf.
@@ -92,11 +120,9 @@ struct WeightedMoments {
     }
 };
 
-}  // namespace
-
 ForcedRootPosterior bayesian_forced_root_backup(const ForcedRootObservations& observed,
                                                 const MaxBackupNoise& noise, const GapPrior& prior,
-                                                double persistence, std::size_t cells_per_axis) {
+                                                double persistence = 1, std::size_t cells_per_axis = 256) {
     if (!std::isfinite(noise.shared_sd) || noise.shared_sd < 0 ||
         !std::isfinite(noise.node_sd) || noise.node_sd <= 0 ||
         !std::isfinite(prior.center) || !std::isfinite(prior.scale) || prior.scale <= 0 ||
@@ -125,4 +151,48 @@ ForcedRootPosterior bayesian_forced_root_backup(const ForcedRootObservations& ob
     return {moments.at(0), {moments.at(1), moments.at(2)}};
 }
 
+TEST(ForcedRootBackup, WorkedExampleWithUnevaluatedLeaf) {
+    const MaxBackupNoise noise{.10, .10};
+    const GapPrior prior{.10, .20};
+    ForcedRootObservations inputs{std::nullopt, .60, {.59, std::nullopt}};
+    const auto lower = bayesian_forced_root_backup(inputs, noise, prior);
+    EXPECT_NEAR(lower.root_and_fork.mean, .608875, 1e-5);
+    EXPECT_NEAR(lower.root_and_fork.sd, .121479, 1e-5);
+    EXPECT_NEAR(lower.leaves[0].mean, .590105, 1e-5);
+    EXPECT_NEAR(lower.leaves[0].sd, .122411, 1e-5);
+    EXPECT_NEAR(lower.leaves[1].mean, .437092, 1e-5);
+    EXPECT_NEAR(lower.leaves[1].sd, .195456, 1e-5);
+
+    inputs.root = .70;
+    const auto full = bayesian_forced_root_backup(inputs, noise, prior);
+    EXPECT_NEAR(full.root_and_fork.mean, .640406, 1e-5);
+    EXPECT_NEAR(full.root_and_fork.sd, .114543, 1e-5);
+    EXPECT_NEAR(full.leaves[0].mean, .616885, 1e-5);
+    EXPECT_NEAR(full.leaves[0].sd, .119325, 1e-5);
+    EXPECT_NEAR(full.leaves[1].mean, .473388, 1e-5);
+    EXPECT_NEAR(full.leaves[1].sd, .195172, 1e-5);
+}
+
+TEST(ForcedRootBackup, DriftingOffsetMatchesReference) {
+    const auto result = bayesian_forced_root_backup({.70, .60, {.59, std::nullopt}},
+                                                    {.10, .10}, {.10, .20}, .60);
+    EXPECT_NEAR(result.root_and_fork.mean, .642611, 1e-5);
+    EXPECT_NEAR(result.root_and_fork.sd, .101300, 1e-5);
+    EXPECT_NEAR(result.leaves[0].mean, .617471, 1e-5);
+    EXPECT_NEAR(result.leaves[1].mean, .474675, 1e-5);
+}
+
+TEST(ForcedRootBackup, SwappingLeavesAlsoFlipsTheGapPrior) {
+    const MaxBackupNoise noise{.10, .10};
+    const auto first = bayesian_forced_root_backup({.70, .60, {.59, std::nullopt}}, noise, {.10, .20}, .60);
+    const auto swapped = bayesian_forced_root_backup({.70, .60, {std::nullopt, .59}}, noise, {-.10, .20}, .60);
+    EXPECT_NEAR(first.root_and_fork.mean, swapped.root_and_fork.mean, 1e-12);
+    EXPECT_NEAR(first.root_and_fork.sd, swapped.root_and_fork.sd, 1e-12);
+    for (std::size_t i = 0; i < 2; ++i) {
+        EXPECT_NEAR(first.leaves[i].mean, swapped.leaves[1 - i].mean, 1e-12);
+        EXPECT_NEAR(first.leaves[i].sd, swapped.leaves[1 - i].sd, 1e-12);
+    }
+}
+
+}  // namespace
 }  // namespace stsrl::search::voi

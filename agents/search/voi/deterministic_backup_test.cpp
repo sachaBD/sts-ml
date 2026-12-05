@@ -27,6 +27,20 @@ TEST(DeterministicBackup, BacksUpByShapeInAnyNodeOrder) {
     EXPECT_THROW(backup_values(tree, std::array{-.25, .75}), std::invalid_argument);
 }
 
+TEST(DeterministicBackup, ForcedMoveCopiesValueButAddsOwnObservation) {
+    const DeterministicTree tree({
+        {Choice{{1}}, BackupEvaluation{.60, {0}}},
+        {Leaf{}, BackupEvaluation{.50, {}}},
+    });
+    const DeterministicTree leaf_only({{Leaf{}, BackupEvaluation{.50, {}}}});
+    const std::array proposed{.50};
+    const MaxBackupNoise noise{.10, .10};
+    EXPECT_EQ(backup_values(tree, proposed), (std::vector{.50, .50}));
+    EXPECT_NEAR(log_weight(tree, proposed, 0., uniform_prior, noise) -
+                    log_weight(leaf_only, proposed, 0., uniform_prior, noise),
+                -.5 - std::log(.10 * std::sqrt(2 * std::numbers::pi)), 1e-12);
+}
+
 TEST(DeterministicBackup, ScoresSharedOffsetAndEachObservationExactlyOnce) {
     const DeterministicTree tree({
         {Choice{{1}}, BackupEvaluation{.70, {0}}},
