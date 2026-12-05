@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <numbers>
 #include <ranges>
 #include <stdexcept>
@@ -14,11 +13,6 @@ namespace {
 std::span<const NodeId> children(const BackupNode& node) {
     if (const auto* choice = std::get_if<Choice>(&node.shape)) return choice->children;
     return {};
-}
-
-double log_normal_density(double error, double sd) {
-    const double z = error / sd;
-    return -.5 * z * z - std::log(sd) - .5 * std::log(2 * std::numbers::pi);
 }
 
 }  // namespace
@@ -71,27 +65,32 @@ std::vector<double> backup_values(const DeterministicTree& tree, std::span<const
     return values;
 }
 
-double log_weight(const DeterministicTree& tree, std::span<const double> leaf_values, double shared_offset,
-                  const LogLeafPrior& prior, const MaxBackupNoise& noise) {
-    if (!prior || !std::isfinite(shared_offset) || !std::isfinite(noise.shared_sd) || noise.shared_sd < 0 ||
+double log_likelihood(const DeterministicTree& tree, std::span<const double> leaf_values,
+                      const MaxBackupNoise& noise) {
+    if (!std::isfinite(noise.shared_sd) || noise.shared_sd < 0 ||
         !std::isfinite(noise.node_sd) || noise.node_sd <= 0) {
-        throw std::invalid_argument("invalid backup prior, shared offset or noise scales");
+        throw std::invalid_argument("invalid backup noise scales");
     }
     const auto values = backup_values(tree, leaf_values);
-    const double log_prior = prior(tree, leaf_values);
-    if (std::isnan(log_prior) || log_prior == std::numeric_limits<double>::infinity()) {
-        throw std::invalid_argument("leaf prior must return a finite log weight or negative infinity");
-    }
-    if (noise.shared_sd == 0 && shared_offset != 0) return -std::numeric_limits<double>::infinity();
-    double result = log_prior;
-    if (noise.shared_sd > 0) result += log_normal_density(shared_offset, noise.shared_sd);
+    double count = 0, mean = 0, centered_squares = 0;
     const auto nodes = tree.nodes();
     for (NodeId id = 0; id < nodes.size(); ++id) {
         if (const auto& observation = nodes[id].evaluation) {
-            result += log_normal_density(observation->value - values[id] - shared_offset, noise.node_sd);
+            const double residual = observation->value - values[id];
+            const double delta = residual - mean;
+            mean += delta / ++count;
+            centered_squares += delta * (residual - mean);
         }
     }
-    return result;
+    if (count == 0) return 0;
+
+    // Shared noise affects only the component along the all-ones direction.
+    const double root_count = std::sqrt(count);
+    const double common_sd = std::hypot(noise.node_sd, root_count * noise.shared_sd);
+    const double common_z = mean / common_sd * root_count;
+    return -(count / 2) * std::log(2 * std::numbers::pi)
+           - (count - 1) * std::log(noise.node_sd) - std::log(common_sd)
+           - .5 * (centered_squares / noise.node_sd / noise.node_sd + common_z * common_z);
 }
 
 }  // namespace stsrl::search::voi
