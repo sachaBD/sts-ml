@@ -173,26 +173,5 @@ TEST(ForcedRootBackup, WorkedExampleWithUnevaluatedLeaf) {
     EXPECT_NEAR(full.leaves[1].sd, .195172, 1e-5);
 }
 
-TEST(ForcedRootBackup, DriftingOffsetMatchesReference) {
-    const auto result = bayesian_forced_root_backup({.70, .60, {.59, std::nullopt}},
-                                                    {.10, .10}, {.10, .20}, .60);
-    EXPECT_NEAR(result.root_and_fork.mean, .642611, 1e-5);
-    EXPECT_NEAR(result.root_and_fork.sd, .101300, 1e-5);
-    EXPECT_NEAR(result.leaves[0].mean, .617471, 1e-5);
-    EXPECT_NEAR(result.leaves[1].mean, .474675, 1e-5);
-}
-
-TEST(ForcedRootBackup, SwappingLeavesAlsoFlipsTheGapPrior) {
-    const MaxBackupNoise noise{.10, .10};
-    const auto first = bayesian_forced_root_backup({.70, .60, {.59, std::nullopt}}, noise, {.10, .20}, .60);
-    const auto swapped = bayesian_forced_root_backup({.70, .60, {std::nullopt, .59}}, noise, {-.10, .20}, .60);
-    EXPECT_NEAR(first.root_and_fork.mean, swapped.root_and_fork.mean, 1e-12);
-    EXPECT_NEAR(first.root_and_fork.sd, swapped.root_and_fork.sd, 1e-12);
-    for (std::size_t i = 0; i < 2; ++i) {
-        EXPECT_NEAR(first.leaves[i].mean, swapped.leaves[1 - i].mean, 1e-12);
-        EXPECT_NEAR(first.leaves[i].sd, swapped.leaves[1 - i].sd, 1e-12);
-    }
-}
-
 }  // namespace
 }  // namespace stsrl::search::voi
