@@ -94,7 +94,7 @@ class BayesianMaxBackupTest(unittest.TestCase):
             self.assertGreater(a, c)
 
     def test_rejects_invalid_topology_and_evaluations(self):
-        invalid = ((), (Node((1, 2, 3)), Node(), Node(), Node()), (Node((1,)), Node(evaluation=Evaluation(.5))),
+        invalid = ((), (Node((1,)), Node(evaluation=Evaluation(.5))),
                    (Node((1,), Evaluation(.5)), Node()), (Node((1,)), Node((0,))), (Node(), Node()))
         for nodes in invalid:
             with self.subTest(nodes=nodes), self.assertRaises(ValueError):

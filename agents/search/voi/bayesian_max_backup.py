@@ -1,4 +1,4 @@
-"""Reference posterior for deterministic trees with one or two moves per choice."""
+"""Deterministic tree model and adaptive binary reference posterior."""
 
 from dataclasses import dataclass, field
 from math import hypot, isfinite, log, pi, sqrt
@@ -32,8 +32,6 @@ class Tree:
         seen = {0}
         for node_id in order:
             node = self.nodes[node_id]
-            if len(node.children) > 2:
-                raise ValueError('expected at most two children')
             if node.evaluation is not None:
                 value, logits = node.evaluation.value, node.evaluation.logits
                 if len(logits) != len(node.children) or not all(map(isfinite, (value, *logits))):
@@ -178,6 +176,8 @@ def _prior_coordinates(tree, points, settings):
 
 def infer(tree: Tree, settings: Settings) -> InferenceResult:
     """Estimate every node under one joint posterior, or report non-convergence."""
+    if any(len(node.children) > 2 for node in tree.nodes):
+        raise ValueError('adaptive inference expects at most two children per node')
     dimensions = len(tree.leaves)
     # The multivariate rule has 2**dimensions corner points even before subdivision.
     if dimensions > 16:
