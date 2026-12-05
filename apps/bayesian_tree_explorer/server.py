@@ -12,7 +12,8 @@ PAGE = Path(__file__).with_name('index.html')
 
 
 def run_inference(request):
-    tree = Tree(tuple(Node(tuple(n['children']), Evaluation(float(n['value']), tuple(map(float, n['logits']))))
+    tree = Tree(tuple(Node(tuple(n['children']), None if n['value'] is None
+                           else Evaluation(float(n['value']), tuple(map(float, n['logits']))))
                       for n in request['nodes']))
     s = request['settings']
     settings = Settings(Noise(float(s['shared_sd']), float(s['node_sd'])), float(s['logit_gap_scale']),
