@@ -15,7 +15,7 @@
     font: 13px/1.4 Inter, system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg);
   }
   #canvas {
-    overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 32px;
+    overflow: auto; padding: 32px;
     background-image: radial-gradient(#dde2ea 1px, transparent 1px); background-size: 18px 18px;
   }
   aside { background: #fff; border-left: 1px solid var(--line); padding: 18px; overflow: auto; }
@@ -50,6 +50,7 @@
   }
   textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   svg { overflow: visible; font-variant-numeric: tabular-nums; }
+  #tree { display: block; margin: 0 auto; }
   .card { cursor: pointer; transition: opacity .15s; }
   .card .bg { fill: #fff; stroke: var(--line); filter: drop-shadow(0 1px 3px rgba(20, 30, 50, .08)); }
   .card:hover .bg { stroke: #b9c3d3; }
@@ -98,12 +99,12 @@
       <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></div>
       <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></div>
       <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
-      <div class="row"><span>tolerance</span><input type="number" id="tolerance" step="0.0001" min="0.00001" value="0.0005"></div>
+      <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
     </details>
   </section>
 </aside>
 <script>
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'tolerance'];
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
 const $ = id => document.getElementById(id);
 const fmt = (x, d = 3) => x.toFixed(d);
 const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
@@ -118,8 +119,26 @@ const undoStack = [];
 
 const snapshot = () => undoStack.push(JSON.stringify({nodes, nextId, selected}));
 
+// The URL query holds the settings and the tree text, so a reload or a shared link restores both.
+function syncUrl() {
+  const query = new URLSearchParams(SETTINGS.map(k => [k, $(k).value]));
+  if (0 in nodes) query.set('tree', serializeTree());
+  history.replaceState(null, '', '?' + query);
+}
+
+function loadUrl() {
+  const query = new URLSearchParams(location.search);
+  for (const k of SETTINGS) if (query.has(k)) $(k).value = query.get(k);
+  if (!query.has('tree')) return;
+  try {
+    const result = deserialize(query.get('tree'));
+    nodes = result.parsed; nextId = result.count; selected = result.count ? 0 : null;
+  } catch (e) { setStatus(e.message, 'bad'); }
+}
+
 async function infer() {
   const mine = ++seq;
+  syncUrl();
   if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
   const problems = Object.values(nodes).filter(n => n.parent !== null).flatMap(n =>
     observed(n.parent) ? (n.logit === null ? [`#${n.id} needs a logit`] : [])
@@ -144,7 +163,7 @@ async function infer() {
   if (body.estimates) {
     previous = estimates;
     estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
-    setStatus(`converged · ${fmt(body.seconds, 2)} s`, '');
+    setStatus(`${fmt(body.seconds, 2)} s`, '');
   } else setStatus(body.error, 'bad');
   render();
 }
@@ -216,7 +235,6 @@ function renderPanel() {
     $('edit-logit-row').hidden = !observed(n.parent);
     $('edit-logit').value = n.logit ?? '';
   }
-  $('add').hidden = n && n.children.length >= 2;
   $('add-title').textContent = n ? `Add child to #${selected}` : 'Add root';
   $('add-logit-row').hidden = !n || n.value === null;
   $('add-value-row').hidden = n && n.value === null;
@@ -236,12 +254,16 @@ function render() {
 }
 
 // Text form: an optional settings line, then one node per line, children indented two spaces under their parent.
-//   settings shared_sd=0.1 node_sd=0.1 logit_gap_scale=0.1 gap_sd=0.2 tolerance=0.0005
+//   settings shared_sd=0.1 node_sd=0.1 logit_gap_scale=0.1 gap_sd=0.2 bins=128
 //   v=0.6               (v=? marks an unobserved node; its children carry no logit)
 //     logit=1 v=0.59
 //     logit=0 v=0.9
 function serialize() {
-  const lines = ['settings ' + SETTINGS.map(k => `${k}=${$(k).value}`).join(' ')];
+  return ['settings ' + SETTINGS.map(k => `${k}=${$(k).value}`).join(' '), serializeTree()].join('\n');
+}
+
+function serializeTree() {
+  const lines = [];
   if (0 in nodes) (function walk(id, depth) {
     const n = nodes[id];
     lines.push('  '.repeat(depth) + (observed(n.parent) ? `logit=${n.logit} ` : '') + `v=${n.value ?? '?'}`);
@@ -280,7 +302,6 @@ function deserialize(text) {
     const parentObserved = parent !== null && parsed[parent].value !== null;
     if (parentObserved !== ('logit' in fields)) fail(parentObserved ? 'child needs logit' : 'logit only under an observed parent');
     if (parent !== null && !parentObserved && fields.v !== null) fail('observed node under unobserved parent');
-    if (parent !== null && parsed[parent].children.length === 2) fail('at most two children');
     const id = count++;
     parsed[id] = {id, parent, children: [], value: fields.v, logit: parentObserved ? fields.logit : null};
     if (parent !== null) parsed[parent].children.push(id);
@@ -298,7 +319,7 @@ function addNode() {
   if (parent === null) selected = id; else nodes[parent].children.push(id);
   $('add-logit').value = $('add-value').value = '';
   infer();
-  $(nodes[selected].children.length >= 2 ? 'edit-value' : observed(selected) ? 'add-logit' : 'add-button').focus();
+  $(observed(selected) ? 'add-logit' : 'add-button').focus();
 }
 
 $('tree').addEventListener('click', ev => {
@@ -346,6 +367,7 @@ $('load').onclick = () => {
   infer();
 };
 $('copy').onclick = () => { $('text').select(); document.execCommand('copy'); };
+loadUrl();
 infer();
 </script>
 </body>

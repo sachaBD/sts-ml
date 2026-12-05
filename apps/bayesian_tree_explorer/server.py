@@ -6,7 +6,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agents.search.voi.bayesian_max_backup import Evaluation, Node, Noise, Settings, Tree, infer
+from agents.search.voi.bayesian_grid import infer_grid
+from agents.search.voi.bayesian_max_backup import Evaluation, Node, Noise, Settings, Tree
 
 PAGE = Path(__file__).with_name('index.html')
 
@@ -17,13 +18,11 @@ def run_inference(request):
                       for n in request['nodes']))
     s = request['settings']
     settings = Settings(Noise(float(s['shared_sd']), float(s['node_sd'])), float(s['logit_gap_scale']),
-                        float(s['gap_sd']), float(s['tolerance']))
+                        float(s['gap_sd']))
+    bins = int(s['bins'])
     start = time.perf_counter()
-    result = infer(tree, settings)
-    seconds = time.perf_counter() - start
-    if result.estimates is None:
-        return {'error': f'{result.status} after {result.subdivisions} subdivisions'}
-    return {'seconds': seconds, 'estimates': [{'mean': e.mean, 'sd': e.sd} for e in result.estimates]}
+    estimates = infer_grid(tree, settings, value_bins=bins, bias_bins=bins)
+    return {'seconds': time.perf_counter() - start, 'estimates': [{'mean': e.mean, 'sd': e.sd} for e in estimates]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         try:
             body = run_inference(request)
-        except (ValueError, KeyError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, FloatingPointError) as error:
             body = {'error': str(error)}
         self.send(json.dumps(body).encode(), 'application/json')
 
