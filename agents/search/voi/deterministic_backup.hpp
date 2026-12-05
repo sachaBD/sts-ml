@@ -30,8 +30,7 @@ struct BackupNode {
 
 class DeterministicTree {
 public:
-    // Node 0 is the root. Other IDs need not be in traversal order.
-    // Choices must have one or two children, and evaluations must form a prefix of the tree.
+    // Node 0 is the root.
     explicit DeterministicTree(std::vector<BackupNode> nodes);
 
     std::span<const BackupNode> nodes() const { return nodes_; }
@@ -48,11 +47,9 @@ private:
 // The input is in leaf_nodes() order; the output is indexed by NodeId.
 std::vector<double> backup_values(const DeterministicTree&, std::span<const double> leaf_values);
 
-// The caller supplies a joint log prior over proposed leaf values, conditional on the tree and
-// any observed logits. Value observations are handled by log_weight, not by this prior.
+// Condition on the tree and logits, not on value observations.
 using LogLeafPrior = std::function<double(const DeterministicTree&, std::span<const double>)>;
 
-// Score one assignment, not a posterior estimate. A zero shared SD fixes the offset at zero.
 double log_weight(const DeterministicTree&, std::span<const double> leaf_values, double shared_offset,
                   const LogLeafPrior&, const MaxBackupNoise&);
 

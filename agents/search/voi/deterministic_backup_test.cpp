@@ -50,7 +50,6 @@ TEST(DeterministicBackup, ScoresSharedOffsetAndEachObservationExactlyOnce) {
     });
     const std::array proposed{.60, .70};
     const LogLeafPrior prior = [](const auto& t, auto leaves) {
-        // A test prior: reward a signed gap in the direction of the policy logits.
         const auto& logits = t.nodes()[1].evaluation->logits;
         return (logits[0] - logits[1]) * (leaves[0] - leaves[1]);
     };
@@ -90,7 +89,6 @@ TEST(DeterministicBackup, RejectsInvalidTopologyAndEvaluations) {
 }
 
 TEST(DeterministicBackup, BacksUpAndScoresThirtyTwoNodes) {
-    // One forced move to a full binary tree. Only the upper eight nodes are evaluated.
     std::vector<BackupNode> nodes(32);
     nodes[0] = {Choice{{1}}, BackupEvaluation{.90, {0}}};
     for (NodeId id = 1; id < 16; ++id) {
@@ -108,7 +106,6 @@ TEST(DeterministicBackup, BacksUpAndScoresThirtyTwoNodes) {
     EXPECT_DOUBLE_EQ(values[20], 5. / 16);
     EXPECT_TRUE(std::isfinite(log_weight(tree, proposed, .02, uniform_prior, {.10, .10})));
 
-    // Giving every leaf the observed value makes every node residual zero at b=0.
     proposed.fill(.90);
     const double zero_error_log_density = -std::log(.10 * std::sqrt(2 * std::numbers::pi));
     EXPECT_NEAR(log_weight(tree, proposed, 0., uniform_prior, {.10, .10}),

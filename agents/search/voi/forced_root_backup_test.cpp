@@ -11,16 +11,13 @@
 namespace stsrl::search::voi {
 namespace {
 
-// Numerical reference for the documented four-node example, not a tree API.
 struct ForcedRootObservations {
     std::optional<double> root;
     double fork;
     std::array<std::optional<double>, 2> leaves;
 };
 
-// Gaussian parameters before truncating the signed gap (leaf 1 minus leaf 2) to [-1, 1].
-// The caller supplies these from the policy logits. Given the gap, the leaf average is uniform
-// over the feasible interval.
+// Parameters before truncating the signed gap to [-1, 1].
 struct GapPrior {
     double center;
     double scale;
@@ -78,7 +75,6 @@ struct ObservationLikelihood {
     }
 
     double squared_error(const std::array<double, 4>& values) const {
-        // Solve L z = observed - values; z^T z is the Gaussian squared error.
         std::array<double, 4> z{};
         double result = 0;
         for (std::size_t i = 0; i < size; ++i) {

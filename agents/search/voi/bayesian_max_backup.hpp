@@ -20,10 +20,7 @@ struct MaxBackupPosterior {
     std::array<double, 2> child_means;
 };
 
-// Two deterministic alternatives: the true root value is the max of two independent Uniform(0, 1)
-// priors. Observation errors have one shared Gaussian offset and independent Gaussian node errors.
-// Integrates out the offset exactly, then uses midpoint quadrature per child. Increase cells_per_child
-// and check convergence if the posterior is narrow relative to a grid cell.
+// Reference posterior with independent Uniform(0, 1) child priors and one shared Gaussian offset.
 MaxBackupPosterior bayesian_max_backup(const MaxBackupObservations&, const MaxBackupNoise&,
                                        std::size_t cells_per_child = 256);
 
