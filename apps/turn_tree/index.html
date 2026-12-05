@@ -23,6 +23,17 @@
   #settings label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
   #settings input { width: 70px; padding: 3px 6px; }
   #settings .help { margin-left: auto; color: var(--muted); cursor: help; }
+  #posterior { margin: -14px -14px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fafbfd; }
+  #posterior h2 { margin: 0; align-items: center; }
+  #posterior .fold { border: 0; background: none; padding: 0 6px 0 0; color: var(--muted); font-size: 13px;
+                     transition: transform .15s; }
+  #posterior.open .fold { transform: rotate(90deg); }
+  #posterior-plot { display: block; width: 100%; margin-top: 6px; }
+  #posterior-plot text { font-size: 10px; fill: var(--muted); }
+  #posterior-plot .bins { fill: var(--accent-soft); stroke: var(--accent); stroke-width: .4; }
+  #posterior-plot .mean { stroke: var(--accent); stroke-dasharray: 4 3; }
+  #posterior-plot .sample { fill: var(--ink); }
+  #posterior-plot .axis { stroke: var(--line); }
   .vbar { position: relative; height: 14px; margin-top: 4px; }
   .vbar .track { position: absolute; left: 0; right: 0; top: 4px; height: 6px; border-radius: 3px; background: #eef0f4; }
   .vbar .band { position: absolute; top: 4px; height: 6px; border-radius: 3px; background: var(--accent-soft); }
@@ -376,12 +387,49 @@ function statusChips(map) {
   return entries.length ? h('div', {class: 'chips'}, entries.map(([k, v]) => h('span', {class: 'chip'}, `${pretty(k)} ${v}`))) : null;
 }
 
+// The selected card's posterior over its value (the backup's grid), as the tree explorer draws it; folds away.
+let posteriorOpen = localStorage.getItem('turn-tree-posterior') !== 'closed';
+function posterior(node) {
+  const e = estimates[node.id];
+  const fold = h('button', {class: 'fold', title: posteriorOpen ? 'minimise' : 'show', onclick: () => {
+    posteriorOpen = !posteriorOpen;
+    localStorage.setItem('turn-tree-posterior', posteriorOpen ? 'open' : 'closed');
+    render();
+  }}, '>');
+  const title = h('h2', {}, h('span', {}, fold, `Posterior · ${node.kind === 'state' ? `#${node.id}` : node.desc}`),
+    h('span', {style: 'text-transform:none'}, e ? `μ ${fmt(e.mean, 3)} · σ ${fmt(e.sd, 3)}` : ''));
+  const section = h('section', {id: 'posterior', class: posteriorOpen ? 'open' : ''}, title);
+  if (!posteriorOpen) return section;
+  if (!e?.mass?.length) {
+    section.append(h('div', {class: 'muted'}, 'no posterior yet'));
+    return section;
+  }
+  const x = 10, width = 310, top = 20, base = 86, bin = width / e.mass.length, peak = Math.max(...e.mass);
+  const bars = e.mass.map((mass, i) => {
+    const height = (base - top) * mass / peak;
+    return `M${x + i * bin},${base}v${-height}h${bin}v${height}z`;
+  }).join('');
+  const at = value => x + Math.min(1, Math.max(0, value)) * width;
+  const sample = node.kind === 'state' ? `<path class="sample" d="M${at(node.value) - 4},${base + 1} l8,0 l-4,6 z"/>` : '';
+  const plot = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  plot.id = 'posterior-plot';
+  plot.setAttribute('viewBox', `0 0 ${width + 2 * x} 110`);
+  plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
+    + `<path class="mean" d="M${at(e.mean)},${top}V${base}"/>${sample}`
+    + `<text x="${x}" y="12">peak ${fmt(100 * peak, 1)}% per bin</text>`
+    + `<text x="${x + width}" y="12" text-anchor="end">${node.kind === 'state' ? `▼ v ${fmt(node.value, 3)}` : ''}</text>`
+    + `<text x="${x}" y="104">0</text><text x="${x + width / 2}" y="104" text-anchor="middle">0.5</text>`
+    + `<text x="${x + width}" y="104" text-anchor="end">1</text>`;
+  section.append(plot);
+  return section;
+}
+
 function renderLeft() {
   const node = nodes[selected];
   if (!node) return;
   const state = node.kind === 'state' ? node : nodes[node.parent];
   const v = state.view, p = v.player;
-  const header = h('h2', {}, `#${state.id} · turn ${v.turn + 1}`,
+  const header = h('h2', {style: 'margin-top:0'}, `#${state.id} · turn ${v.turn + 1}`,
     h('span', {style: 'text-transform:none'}, `${state.world == null ? 'root' : `world ${state.world}`} · v ${fmt(state.value)}${estimates[state.id] ? ` · ${mu(state.id)}` : ''}`));
   const result = state.over ? h('div', {class: `result ${state.won ? 'won' : 'lost'}`}, state.won ? 'Won' : 'Lost') : null;
   const player = h('div', {},
@@ -408,7 +456,7 @@ function renderLeft() {
       h('span', {class: 'p'}, `${(100 * (probs[i] ?? 0)).toFixed(1)}%`),
       h('div', {class: 'pbar'}, h('div', {style: `width:${100 * (probs[i] ?? 0)}%`})));
   }));
-  $('left').replaceChildren(...[header, result, player].filter(Boolean), h('h2', {}, 'Monsters'), ...monsters, piles,
+  $('left').replaceChildren(...[posterior(node), header, result, player].filter(Boolean), h('h2', {}, 'Monsters'), ...monsters, piles,
     h('h2', {}, 'Legal moves', h('span', {}, state.over ? '' : `v ${fmt(state.value)}`)),
     v.legal.length ? moves : h('div', {class: 'muted'}, 'none'));
 }
