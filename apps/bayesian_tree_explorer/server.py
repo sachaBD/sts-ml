@@ -52,10 +52,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', type=int, default=8765)
-    port = parser.parse_args().port
-    print(f'http://localhost:{port}')
-    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+    parser.add_argument('--host', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=8008)
+    args = parser.parse_args()
+    print(f'http://{args.host}:{args.port}', flush=True)
+    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 
 if __name__ == '__main__':
