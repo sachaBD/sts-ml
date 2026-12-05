@@ -17,8 +17,8 @@ not listed. Fights files are read from anywhere on the machine.
 - **▶** plays a move from that state: the simulator steps it (forced moves follow) and the network values the result.
 - Playing it again (**▶** or **+ world**) uses the next world: world 0 is the state itself, world w > 0 the w-th
   redraw of its hidden cards and rolls consistent with what it shows, seeded by that state, so trees replay exactly.
-  Outcomes that look the same merge (×n).
-- Cards show the network's value v and the backup's μ ± sd. The URL holds the fights file, fight, model, backup
-  settings and tree.
+  Each world played is its own state card, even when two worlds look the same.
+- Cards show the network's value v (▼ on the bar) and the backup's μ ± sd (tick and band). The URL holds the fights
+  file, fight, model, backup settings and tree.
 
 `wasm/bridge.cpp` defines the commands (`init`, `open`, `step`); `wasm/test_wasm.mjs` checks them under Node.
