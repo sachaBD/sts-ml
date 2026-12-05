@@ -138,6 +138,7 @@ find_package(pybind11 CONFIG REQUIRED)
 add_subdirectory(infra/inference)
 add_subdirectory(infra/workers)
 add_subdirectory(agents/combat/search)
+add_subdirectory(agents/search/voi)
 add_subdirectory(agents/combat/nn)
 add_subdirectory(agents/combat/player)
 
