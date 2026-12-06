@@ -46,26 +46,27 @@ class WorldBackup:
                 signed = model.axis if terminals[child] else -model.axis
                 self.log_terms[child] = -np.logaddexp(0., -signed)
             else:
-                likelihood = up[child] @ model.kernels.transpose(0, 2, 1)
+                likelihood = up[child][..., None, :, :] @ model.kernels.transpose(0, 2, 1)
                 self.log_terms[child] = np.log(np.maximum(likelihood, np.finfo(float).tiny))
         # Worlds from the same action share a spread. Marginalize it only
-        # after multiplying their likelihoods.
+        # after multiplying their likelihoods. The spread is axis -3; any
+        # leading axes condition on shared states' values.
         self.log_mass = model.log_prior + sum(self.log_terms.values())
-        marginal = np.logaddexp.reduce(self.log_mass, axis=0)
+        marginal = np.logaddexp.reduce(self.log_mass, axis=-3)
         self.upward = np.exp(marginal - marginal.max())
 
     def spread_mean(self, outside):
         with np.errstate(divide='ignore'):
-            context = self.log_mass + np.log(outside)
+            context = self.log_mass + np.log(outside)[..., None, :, :]
         mass = np.exp(context - context.max())
-        weights = mass.sum(axis=(1, 2))
+        weights = np.moveaxis(mass, -3, 0).reshape(len(self.model.spreads), -1).sum(axis=1)
         return float(self.model.spreads @ weights / weights.sum())
 
     def downward(self, outside):
         with np.errstate(divide='ignore'):
-            log_outside = np.log(outside)
+            log_outside = np.log(outside)[..., None, :, :]
         for child, own in self.log_terms.items():
             if child not in self.terminals:
                 # Exclude the child's evidence before marginalizing the spread.
                 context = log_outside + (self.log_mass - own)
-                yield child, (np.exp(context - context.max()) @ self.model.kernels).sum(axis=0)
+                yield child, (np.exp(context - context.max()) @ self.model.kernels).sum(axis=-3)

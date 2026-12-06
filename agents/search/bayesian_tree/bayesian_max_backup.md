@@ -68,3 +68,25 @@ still limits how well multiple readings can pin down that mean. A larger
 Going down, exclude a world's own evidence before averaging over spread.
 Reused particles are not new samples. An unevaluated world supplies no
 likelihood, and reaching the particle cap does not make `p` exact.
+
+## Transpositions
+
+Different action sequences can reach the same state, for example two
+orders of the same card plays, or two copies of one card. That state has
+one true value and at most one reading, however many actions lead to it,
+so the tree stores it once and its actions share it as a successor. The
+graph stays acyclic: a move back to an earlier state is a leaf reading.
+
+Shared successors make the graph loopy. Inference stays exact by
+conditioning on each shared state's value. Messages between a shared
+state and its closest dominator (the nearest state on every path from
+the root to it) carry one extra axis for that value, summed out at the
+dominator. The first action to reach the state, in parent-first order,
+carries its readings, subtree and shared error; every other action ties
+its own value to that one.
+
+Each conditioned value multiplies a message's size by the number of
+value bins, and overlapping shared states multiply again. Inference
+refuses messages above `2^25` cells. A shared state's `b` drifts from its
+first parent's. With `deterministic_correlation = 1`, which parent comes
+first does not change the result.

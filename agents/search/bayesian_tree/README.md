@@ -18,3 +18,6 @@ worlds and on forced chains. The explorer uses this solver; live search does not
 A deterministic action inherits its successor's value. A chance action
 infers its value from sampled worlds, not a fixed list of outcomes. A
 single sample is still a chance action: use `ActionNode(1, sampled=True)`.
+
+Actions may share a successor: a transposition. See
+[Transpositions](bayesian_max_backup.md#transpositions).
