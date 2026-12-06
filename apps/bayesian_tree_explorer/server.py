@@ -39,6 +39,13 @@ def run_inference(request):
                         for row, masses in zip(posterior.actions, distributions.actions)]}
 
 
+def handle_request(request):
+    try:
+        return run_inference(request)
+    except (ValueError, KeyError, TypeError, FloatingPointError) as error:
+        return {'error': str(error)}
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, body, content_type):
         self.send_response(200)
@@ -52,11 +59,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        try:
-            body = run_inference(request)
-        except (ValueError, KeyError, TypeError, FloatingPointError) as error:
-            body = {'error': str(error)}
-        self.send(json.dumps(body).encode(), 'application/json')
+        self.send(json.dumps(handle_request(request)).encode(), 'application/json')
 
 
 def main():

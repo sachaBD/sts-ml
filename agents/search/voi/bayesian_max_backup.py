@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from math import hypot, isclose, isfinite, log, pi, sqrt
 
 import numpy as np
-from scipy.integrate import cubature, quad_vec
 
 
 @dataclass(frozen=True)
@@ -158,6 +157,8 @@ def _gap_kernel(gap, center, sd):
 
 
 def _conditional_gap_weight(gap, parent, center, sd, tolerance):
+    from scipy.integrate import quad_vec
+
     shift = -.5 * ((np.clip(center, -parent, parent) - center) / sd)**2
 
     def density(u):
@@ -223,6 +224,8 @@ def infer(tree: Tree, settings: Settings) -> InferenceResult:
         if not np.all(np.isfinite(weights)):
             raise _NumericalFailure
         return weights[:, None] * np.column_stack((np.ones(len(points)), values, values**2))
+
+    from scipy.integrate import cubature
 
     try:
         result = cubature(integrand, np.zeros(dimensions), side, rule='gk21' if dimensions == 1 else 'genz-malik',
