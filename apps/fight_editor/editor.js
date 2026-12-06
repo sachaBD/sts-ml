@@ -15,6 +15,7 @@ const cardName = name => pretty(name.replace(/_(RED|GREEN|BLUE|PURPLE)$/, ''));
 const pretty = name => name.toLowerCase().split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
 const $ = id => document.getElementById(id);
 const absent = nodes => nodes.filter(n => n != null);
+const isLive = f => f?.state?.turn != null;
 
 // Builds DOM nodes; text is never parsed as HTML.
 function h(tag, props = {}, ...children) {
@@ -164,13 +165,17 @@ async function loadTurn(args = {}) {
     built = reply;
     turnLoading = false;
     doc.dirty = reply.dirty;
-    if (reply.saved_turn) doc.fights[target].turn = reply.turn;
-    else delete doc.fights[target].turn;
+    if (reply.live) {
+      doc.fights[target].state = reply.state;
+      doc.fights[target].query = null;
+    } else if (args.reset) {
+      doc = await call('/api/document');
+    }
     render();
   } catch (e) {
     if (req !== turnReq || target !== selected) return;
     turnLoading = false;
-    if (!args.turn) built = null;
+    if (!args.state) built = null;
     turnError = e.message;
     status(e.message, true);
     render();
@@ -179,14 +184,14 @@ async function loadTurn(args = {}) {
 
 function editTurn(change) {
   if (!built) return;
-  const turn = structuredClone(built.turn);
-  change(turn);
-  loadTurn({turn});
+  const state = structuredClone(built.state);
+  change(state);
+  loadTurn({state});
 }
 
 function resetTurn() {
   if (!doc?.fights[selected]) return;
-  if (!confirm('Drop this custom turn and start from the first turn as drawn?')) return;
+  if (!confirm('Reset this fight back to pre-combat (first turn as drawn)?')) return;
   loadTurn({reset: true});
 }
 
@@ -214,8 +219,8 @@ function renderList() {
   },
     h('div', {class: 'fight-row'},
       h('span', {class: 'fight-name'}, f.fight_id),
-      f.turn ? h('span', {class: 'badge', title: 'has custom turn'}, 'turn') : null),
-    h('span', {class: 'enc'}, `${pretty(catalog.encounters[f.start.encounter] ?? '?')} · floor ${f.start.floor}`))));
+      isLive(f) ? h('span', {class: 'badge', title: `turn ${f.state.turn}`}, `t${f.state.turn}`) : null),
+    h('span', {class: 'enc'}, `${pretty(catalog.encounters[f.state.encounter] ?? '?')} · floor ${f.state.floor}`))));
 }
 
 function renderWorkspaceBar(f) {
@@ -224,15 +229,15 @@ function renderWorkspaceBar(f) {
   $('tab-start').setAttribute('aria-selected', String(tab === 'start'));
   $('tab-turn').setAttribute('aria-selected', String(tab === 'turn'));
   $('tab-start').replaceChildren(...absent(['Fight start', f.problems.length ? h('span', {class: 'badge bad'}, f.problems.length) : null]));
-  $('tab-turn').replaceChildren(...absent(['Turn', f.turn ? h('span', {class: 'badge accent'}, 'custom') : null]));
+  $('tab-turn').replaceChildren(...absent(['Turn', isLive(f) ? h('span', {class: 'badge accent'}, `turn ${f.state.turn}`) : null]));
   const actions = [];
   if (tab === 'turn') {
-    const label = f.problems.length ? 'fix fight start first' : (f.turn ? 'custom turn saved' : 'first turn as drawn');
+    const label = f.problems.length ? 'fix fight start first' : (isLive(f) ? `saved at turn ${f.state.turn}` : 'first turn as drawn');
     actions.push(
       h('span', {class: 'muted'}, label),
       h('button', {
-        disabled: !f.turn,
-        title: 'drop the saved turn: the first turn as drawn',
+        disabled: !isLive(f),
+        title: 'collapse back to pre-combat and re-draw turn 0',
         onclick: resetTurn,
       }, 'Reset to drawn'),
     );
@@ -241,7 +246,7 @@ function renderWorkspaceBar(f) {
 }
 
 function renderStart(f) {
-  const s = f.start;
+  const s = f.state, live = isLive(f);
   const problems = f.problems.length ? h('div', {class: 'card wide problems'},
     h('h2', {}, 'Cannot save'),
     h('ul', {}, f.problems.map(p => h('li', {}, p)))) : null;
@@ -290,28 +295,32 @@ function renderStart(f) {
         onchange: e => editStart('set_potion_capacity', {capacity: +e.target.value}),
       })));
 
+  const entries = live
+    ? Object.keys(PILES).flatMap(pile => (s[pile] ?? []).map((c, index) => ({c, pile, index})))
+    : s.draw.map((c, index) => ({c, pile: 'draw', index}));
+
   const deck = h('div', {class: 'card wide'}, h('h2', {}, 'Deck'),
     h('div', {class: 'cards-layout'}, cardPicker,
-      h('div', {}, h('h3', {}, 'Current deck ', h('span', {class: 'muted'}, `${s.deck.length} cards`)),
-        h('div', {class: 'deck'}, s.deck.map((c, i) => {
-          const bottled = s.bottled.includes(i);
+      h('div', {}, h('h3', {}, 'Current deck ', h('span', {class: 'muted'}, `${entries.length} cards`)),
+        h('div', {class: 'deck'}, entries.map(({c, pile, index}) => {
+          const bottled = !live && s.bottled.includes(index);
           return cardFace(catalog.cards[c.id] ?? '?', c.upgraded, {class: bottled ? 'bottled' : ''},
             h('div', {class: 'controls'},
               h('button', {
                 class: `toggle${c.upgraded ? ' on' : ''}`,
                 dataset: {tip: c.upgraded ? 'upgraded' : 'upgrade'},
-                onclick: () => editStart('set_card', {index: i, upgraded: !c.upgraded, misc: c.misc}),
+                onclick: () => editStart('set_card', {pile, index, upgraded: !c.upgraded, misc: c.misc ?? 0}),
               }, '+'),
-              h('button', {
+              !live ? h('button', {
                 class: `toggle bottle${bottled ? ' on' : ''}`,
                 dataset: {tip: bottled ? 'bottled' : 'bottle'},
-                onclick: () => editStart('set_bottled', {index: i, bottled: !bottled}),
-              }, 'B'),
+                onclick: () => editStart('set_bottled', {index, bottled: !bottled}),
+              }, 'B') : h('span', {class: 'muted', dataset: {tip: `in ${pile}`}}, pile[0]),
               c.misc ? h('span', {class: 'muted', dataset: {tip: 'misc'}}, c.misc) : null,
-              h('button', {class: 'x', dataset: {tip: 'remove'}, onclick: () => editStart('remove_card', {index: i})}, '×')));
+              h('button', {class: 'x', dataset: {tip: 'remove'}, onclick: () => editStart('remove_card', {pile, index})}, '×')));
         })))));
 
-  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'start JSON'),
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'state JSON'),
     h('pre', {}, JSON.stringify(s, null, 1)));
 
   return absent([problems, fight, player, relics, potions, deck, raw]);
@@ -335,17 +344,16 @@ function statusesEditor(listId, map, onset) {
 
 const setStatus = (map, name, amount) => amount ? (map[name] = amount) : delete map[name];
 
-function renderTurnPlayer(t) {
-  const p = t.player;
-  const set = field => v => editTurn(u => u.player[field] = v);
+function renderTurnPlayer(s) {
+  const set = field => v => editTurn(u => u[field] = v);
   return h('div', {class: 'card'}, h('h2', {}, 'Ironclad'),
     h('div', {class: 'fields'},
-      number('turn (0 = first)', t.turn, v => editTurn(u => u.turn = v)),
-      number('hp', p.hp, set('hp')),
-      number('max hp', p.max_hp, set('max_hp')),
-      number('block', p.block, set('block')),
-      number('energy', p.energy, set('energy'))),
-    statusesEditor('player-statuses', p.statuses, (name, amount) => editTurn(u => setStatus(u.player.statuses, name, amount))));
+      number('turn (0 = first)', s.turn, set('turn')),
+      number('hp', s.hp, set('hp')),
+      number('max hp', s.max_hp, set('max_hp')),
+      number('block', s.block, set('block')),
+      number('energy', s.energy, set('energy'))),
+    statusesEditor('player-statuses', s.statuses, (name, amount) => editTurn(u => setStatus(u.statuses, name, amount))));
 }
 
 function renderTurnMonster(m, i) {
@@ -402,17 +410,17 @@ function renderTurn(f) {
       h('h2', {}, 'Could not build turn'),
       h('div', {}, turnError ?? 'Reset to drawn, or edit the fight start.'),
       h('div', {class: 'row'},
-        f.turn ? h('button', {onclick: resetTurn}, 'Reset to drawn') : null,
+        isLive(f) ? h('button', {onclick: resetTurn}, 'Reset to drawn') : null,
         h('button', {onclick: () => setTab('start')}, 'Edit fight start')))];
   }
-  const t = built.turn;
+  const s = built.state;
   const piles = h('div', {class: 'card wide'}, h('h2', {}, 'Cards'),
-    h('div', {class: 'cards-layout'}, cardPicker, h('div', {}, Object.keys(PILES).map(pile => renderPile(t, pile)))));
-  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'turn JSON'),
-    h('pre', {}, JSON.stringify(t, null, 1)));
+    h('div', {class: 'cards-layout'}, cardPicker, h('div', {}, Object.keys(PILES).map(pile => renderPile(s, pile)))));
+  const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'state JSON'),
+    h('pre', {}, JSON.stringify(s, null, 1)));
   $('player-statuses').replaceChildren(...built.statuses.player.map(n => h('option', {value: pretty(n)})));
   $('monster-statuses').replaceChildren(...built.statuses.monster.map(n => h('option', {value: pretty(n)})));
-  return [renderTurnPlayer(t), ...t.monsters.map(renderTurnMonster), piles, raw];
+  return [renderTurnPlayer(s), ...s.monsters.map(renderTurnMonster), piles, raw];
 }
 
 function render() {
@@ -495,7 +503,7 @@ window.addEventListener('hashchange', () => setTab(location.hash === '#turn' ? '
     const id = catalog.cards.indexOf(name);
     if (tab === 'turn') {
       editTurn(u => {
-        const card = {id, upgraded};
+        const card = {id, upgraded, misc: 0};
         addTo.value === 'draw' ? u.draw.unshift(card) : u[addTo.value].push(card);
       });
     } else {
