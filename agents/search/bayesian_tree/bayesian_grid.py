@@ -1,7 +1,7 @@
 """Log-odds grid backup for trees with sampled chance outcomes."""
 
 from dataclasses import dataclass
-from functools import reduce
+from functools import cache, reduce
 from math import hypot, log, log1p, sqrt
 
 import numpy as np
@@ -55,20 +55,33 @@ def _fork_logits(node):
     return node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
 
 
+@cache
+def _lag(size):
+    """Row minus column; above the diagonal, `size`."""
+    lag = np.subtract.outer(np.arange(size), np.arange(size))
+    lag = np.where(lag >= 0, lag, size)
+    lag.flags.writeable = False
+    return lag
+
+
 class _Fork:
     def __init__(self, axis, logits, settings):
-        gap = axis[:, None] - axis
-        # A losing action integrates up to the winner, with a half cell at the tie.
-        self.quadrature = np.tril(np.ones_like(gap), -1) + .5 * np.eye(len(axis))
-        self.gap = np.maximum(0., gap)
+        # On evenly spaced bins a gap kernel depends only on the lag between bins.
+        self.lag = _lag(len(axis))
+        self.gaps = np.arange(len(axis)) * (axis[1] - axis[0])
         self.sd = settings.gap_sd
         self.centers = settings.logit_gap_scale * np.asarray(logits)
+
+    def kernel(self, offset):
+        weights = np.exp(-.5 * ((self.gaps - offset) / self.sd)**2)
+        # A losing action integrates up to the winner, with a half cell at the tie.
+        weights[0] *= .5
+        return np.append(weights, 0.)[self.lag]
 
     def winners(self, child_weights):
         for winner, center in enumerate(self.centers):
             others = [i for i in range(len(self.centers)) if i != winner]
-            kernels = [self.quadrature * np.exp(-.5 * ((self.gap - (center - self.centers[i])) / self.sd)**2)
-                       for i in others]
+            kernels = [self.kernel(center - self.centers[i]) for i in others]
             yield winner, others, kernels, [child_weights[i] @ kernel.T for i, kernel in zip(others, kernels)]
 
     def upward(self, child_weights):
@@ -99,7 +112,7 @@ class _Fork:
 
 @dataclass(frozen=True, eq=False)
 class Grid:
-    log_odds: np.ndarray  # value bin centers
+    log_odds: np.ndarray  # value bin centers, evenly spaced
     bias: np.ndarray  # shared error bin centers, as a column
     bias_weight: np.ndarray  # the shared error's prior at those centers, as a column
 

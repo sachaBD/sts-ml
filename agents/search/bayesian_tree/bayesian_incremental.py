@@ -9,6 +9,12 @@ from .bayesian_max_backup import ActionNode, Estimate, Evaluation, Node, Setting
 from .bayesian_world_backup import WorldBackup, WorldModel
 
 
+def _through(kernel, message, *, down=False):
+    if kernel is None:
+        return message
+    return (kernel.T if down else kernel) @ message
+
+
 @dataclass
 class _State:
     evaluation: Evaluation
@@ -37,7 +43,7 @@ class IncrementalTree:
     Readings far beyond it lose accuracy. The shared error's grid covers its prior.
     """
 
-    def __init__(self, root: Evaluation, settings: Settings, *, value_bins: int = 129, bias_bins: int = 32,
+    def __init__(self, root: Evaluation, settings: Settings, *, value_bins: int = 129, bias_bins: int = 16,
                  radius: float = 16.):
         if value_bins < 2 or bias_bins < 2:
             raise ValueError('expected at least two bins per grid axis')
@@ -53,15 +59,15 @@ class IncrementalTree:
         self.settings = settings
         self._values = _probability(axis)
         self._model = WorldModel(axis, settings.world_sd)
-        self._chance_drift = _drift_kernel(bias, sd, settings.noise.chance_correlation)
-        self._deterministic_drift = _drift_kernel(bias, sd, settings.noise.deterministic_correlation)
+        # None where a successor shares its parent's error.
+        self._chance_drift, self._deterministic_drift = (
+            _drift_kernel(bias, sd, rho) if sd and rho < 1 else None
+            for rho in (settings.noise.chance_correlation, settings.noise.deterministic_correlation))
         self._states: list[_State] = []
         self._actions: list[_Action] = []
         self._terminals: dict[int, float] = {}
-        self._likelihood: list[np.ndarray] = []
         self._up: dict[int, np.ndarray] = {}  # state ID -> its subtree's evidence over (shared error, value)
         self._action_up: dict[int, np.ndarray] = {}
-        self._worlds: dict[int, WorldBackup] = {}
         self._normalizer: dict[int, np.ndarray] = {}
         self._new_state(root, None)
 
@@ -95,13 +101,14 @@ class IncrementalTree:
         self._states.append(_State(evaluation, parent))
         if evaluation.exact_terminal:
             self._terminals[state] = evaluation.value
-            self._likelihood.append(np.ones((1, 1)))
-            return state
-        residual = (_log_odds_reading(evaluation) - self.grid.log_odds - self.grid.bias) / self.settings.noise.node_sd
-        log_weight = -.5 * residual**2
-        self._likelihood.append(np.exp(log_weight - log_weight.max()))
-        self._up[state] = self._state_up(state)
+        else:
+            self._up[state] = self._state_up(state)
         return state
+
+    def _likelihood(self, state):
+        reading = _log_odds_reading(self._states[state].evaluation)
+        log_weight = -.5 * ((reading - self.grid.log_odds - self.grid.bias) / self.settings.noise.node_sd)**2
+        return np.exp(log_weight - log_weight.max())
 
     def _update_path(self, action):
         while action is not None:
@@ -110,15 +117,21 @@ class IncrementalTree:
             self._up[state] = self._state_up(state)
             action = self._states[state].parent
 
+    def _drift(self, action):
+        """Moves a successor's message to its state's shared error; None where they share it."""
+        return self._chance_drift if self._actions[action].sampled else self._deterministic_drift
+
     def _action_message(self, action):
         record = self._actions[action]
         if not record.sampled:
-            return self._deterministic_drift @ self._up[record.children[0]]
-        backup = WorldBackup(self._model, record.children,
-                             {c: self._chance_drift @ self._up[c] for c in record.children if c not in self._terminals},
-                             self._terminals)
-        self._worlds[action] = backup
-        return np.broadcast_to(backup.upward, self._shape)
+            return _through(self._drift(action), self._up[record.children[0]])
+        return self._worlds(action).upward
+
+    def _worlds(self, action):
+        children = self._actions[action].children
+        drift = self._drift(action)
+        up = {c: _through(drift, self._up[c]) for c in children if c not in self._terminals}
+        return WorldBackup(self._model, children, up, self._terminals)
 
     @property
     def _shape(self):
@@ -134,7 +147,7 @@ class IncrementalTree:
             mass, self._normalizer[state] = self._fork(state).upward(messages)
         else:
             mass = messages[0] if messages else np.ones(self._shape)
-        return _rescale(mass * self._likelihood[state])
+        return _rescale(mass * self._likelihood(state))
 
     def _outside(self, state):
         """The evidence outside `state`'s subtree, over (shared error, value)."""
@@ -144,18 +157,16 @@ class IncrementalTree:
             state = self._actions[action].state
         outside = np.broadcast_to(self.grid.bias_weight, self._shape)
         for action, child in reversed(path):
-            prior = self._priors(self._actions[action].state, outside)[action]
+            message = self._priors(self._actions[action].state, outside)[action]
             if self._actions[action].sampled:
-                message = dict(self._worlds[action].downward(prior))[child]
-                outside = _rescale(self._chance_drift.T @ message)
-            else:
-                outside = _rescale(self._deterministic_drift.T @ prior)
+                message = dict(self._worlds(action).downward(message))[child]
+            outside = _rescale(_through(self._drift(action), message, down=True))
         return outside
 
     def _priors(self, state, outside):
         """Each action's evidence from outside its own subtree."""
         actions = self._states[state].actions
-        context = outside * self._likelihood[state] / self._normalizer.get(state, 1.)
+        context = outside * self._likelihood(state) / self._normalizer.get(state, 1.)
         if len(actions) == 1:
             return {actions[0]: context}
         return dict(zip(actions, self._fork(state).downward(context, [self._action_up[a] for a in actions])))
