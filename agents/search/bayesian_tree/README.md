@@ -15,6 +15,12 @@ an evaluated root. Its noise and gap settings are in log-odds, while
 means and SDs are in win probability. Exact terminals are supported as sampled
 worlds and on forced chains. The explorer uses this solver; live search does not.
 
+`bayesian_incremental.IncrementalTree` gives the same posteriors on a tree that grows one
+state at a time. It keeps each state's upward message, so adding a state recomputes only
+its ancestors, and computes a state's posterior on demand from the root down. Its grid
+is fixed when the tree is made. It does not yet support transpositions or exact terminals
+outside sampled worlds.
+
 A deterministic action inherits its successor's value. A chance action
 infers its value from sampled worlds, not a fixed list of outcomes. A
 single sample is still a chance action: use `ActionNode(1, sampled=True)`.
