@@ -1,5 +1,6 @@
-"""A fights file (JSONL rows of {fight_id, start}) open for editing; rows keep any other fields they carry."""
+"""A fights file (JSONL rows of {fight_id, state}) open for editing; rows keep any other fields they carry."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,15 +8,28 @@ from uuid import uuid4
 
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, RELICS
 
-from environments.combat.start_edits import ROOMS, edit, problems
-from environments.combat.starts import EMPTY_POTION_SLOT, seeded
+from environments.combat.starts import EMPTY_POTION_SLOT, rng_state
+from environments.combat.state_edits import ROOMS, edit, problems
 
 STARTER_DECK = ['STRIKE_RED'] * 5 + ['DEFEND_RED'] * 4 + ['BASH', 'ASCENDERS_BANE']
 STARTER = dict(
-    ascension=20, act=1, floor=1, encounter=ENCOUNTERS.index('JAW_WORM'), cur_room=ROOMS.index('MONSTER'),
-    last_room=ROOMS.index('NONE'), burning_elite_buff=-1, gold=99, hp=75, max_hp=75, potion_capacity=2,
-    potions=[EMPTY_POTION_SLOT] * 2, relics=[dict(id=RELICS.index('BURNING_BLOOD'), data=0)],
-    deck=[dict(id=CARDS.index(c), upgraded=False, misc=0) for c in STARTER_DECK], bottled=[-1, -1, -1])
+    encounter=ENCOUNTERS.index('JAW_WORM'), ascension=20, act=1, floor=1,
+    cur_room=ROOMS.index('MONSTER'), last_room=ROOMS.index('NONE'), burning_elite_buff=-1,
+    player=dict(hp=75, max_hp=75, gold=99, block=0, energy=3, statuses={},
+                relics=[dict(id=RELICS.index('BURNING_BLOOD'), data=0)],
+                potions=[EMPTY_POTION_SLOT] * 2, potion_capacity=2),
+    cards=dict(hand=[], draw=[dict(id=CARDS.index(c), upgraded=False, misc=0) for c in STARTER_DECK],
+               discard=[], exhaust=[], bottled=[-1, -1, -1]),
+    turn=None, monsters=None,
+)
+
+
+def seeded_state(base_state, fight_id):
+    """A copy of base_state named fight_id, with a fresh seed derived from that name."""
+    seed = int.from_bytes(hashlib.sha256(fight_id.encode()).digest()[:8], 'little')
+    state = copy.deepcopy(base_state)
+    state.update(seed=seed, misc_rng=rng_state(seed), potion_rng=rng_state(seed))
+    return dict(fight_id=fight_id, state=state)
 
 
 class Document:
@@ -25,15 +39,15 @@ class Document:
     @classmethod
     def open(cls, path):
         rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
-        if missing := [i for i, row in enumerate(rows) if not {'fight_id', 'start'} <= row.keys()]:
-            raise ValueError(f'rows without fight_id and start: {missing[:5]}')
+        if missing := [i for i, row in enumerate(rows) if not {'fight_id', 'state'} <= row.keys()]:
+            raise ValueError(f'rows without fight_id and state: {missing[:5]}')
         return cls(rows, Path(path))
 
     def save(self, path, overwrite=False):
-        """Write every row, only if every start is buildable; replace an existing file only when asked."""
+        """Write every row, only if every state is buildable; replace an existing file only when asked."""
         path = Path(path)
-        if bad := {row['fight_id']: p for row in self.rows if (p := problems(row['start']))}:
-            raise ValueError(f'not saved, starts with problems: {bad}')
+        if bad := {row['fight_id']: p for row in self.rows if (p := problems(row['state']))}:
+            raise ValueError(f'not saved, states with problems: {bad}')
         if path.exists() and not overwrite:
             raise FileExistsError(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,30 +57,29 @@ class Document:
         self.path, self.dirty = path, False
 
     def edit(self, fight, op, **args):
-        self.rows[fight]['start'] = edit(self.rows[fight]['start'], op, **args)
+        self.rows[fight]['state'] = edit(self.rows[fight]['state'], op, **args)
         self.dirty = True
 
-    def set_turn(self, fight, turn):
-        """Keep turn (environments/combat/turn_state.hpp) with the fight, under 'turn'."""
-        self.rows[fight]['turn'] = turn
+    def set_state(self, fight, state):
+        self.rows[fight]['state'] = state
         self.dirty = True
 
-    def clear_turn(self, fight):
-        if self.rows[fight].pop('turn', None) is not None:
-            self.dirty = True
+    def reset_turn(self, fight):
+        if self.rows[fight]['state']['turn'] is not None:
+            self.edit(fight, 'to_precombat')
 
     def starter(self):
         """A freshly seeded Ironclad starter fight, not yet in the document."""
-        return seeded(dict(fight_id='', start=STARTER), self.fresh_id())
+        return seeded_state(STARTER, self.fresh_id())
 
     def add(self):
         self.rows.append(self.starter())
         self.dirty = True
 
     def adopt(self, row):
-        """The index of the fight with row's fight_id and start, adding row (renamed if its fight_id is taken)."""
+        """The index of the fight with row's fight_id and state, adding row (renamed if its fight_id is taken)."""
         for i, r in enumerate(self.rows):
-            if (r['fight_id'], r['start']) == (row['fight_id'], row['start']):
+            if (r['fight_id'], r['state']) == (row['fight_id'], row['state']):
                 return i
         if any(r['fight_id'] == row['fight_id'] for r in self.rows):
             row = dict(row, fight_id=self.fresh_id())

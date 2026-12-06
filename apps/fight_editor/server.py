@@ -1,4 +1,4 @@
-"""Fight start editor.  .venv/bin/python -m apps.fight_editor [FIGHTS.jsonl] [--port 8750]
+"""Unified combat state editor.  .venv/bin/python -m apps.fight_editor [FIGHTS.jsonl] [--port 8750]
 
 The server holds the open document; the page only renders it and sends edits, so 64-bit seeds never pass
 through JavaScript numbers on their way back to disk."""
@@ -12,21 +12,22 @@ from urllib.parse import parse_qs, urlsplit
 
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
 
-from environments.combat.start_edits import ROOMS, SCALARS, problems
+from environments.combat.state_edits import PLAYER_SCALARS, ROOMS, SCALARS, edit, problems
 
 from .card_art import CardArt
 from .document import Document
 from .start_url import from_query, to_query
-from .turn_sync import sync_turn
 from .turns import EXECUTABLE, TurnBuilder
 
 PAGE = Path(__file__).with_name('editor.html')
 ASSETS = {'/editor.js': 'text/javascript; charset=utf-8', '/editor.css': 'text/css; charset=utf-8'}
 RUNS = Path(__file__).resolve().parents[2] / 'runs'
 GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
-CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
+CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS,
+               scalars=SCALARS + PLAYER_SCALARS)
 JS_SAFE = 2 ** 53
 FIGHT_OPS = ('add', 'duplicate', 'delete', 'rename')
+MONSTER_FIELDS = ('encounter', 'ascension', 'burning_elite_buff')
 
 
 def for_javascript(value):
@@ -43,8 +44,9 @@ def for_javascript(value):
 def view(doc, **extra):
     fights = []
     for row in doc.rows:
-        found = problems(row['start'])
-        fights.append(dict(row, start=for_javascript(row['start']), problems=found, query=None if found else to_query(row)))
+        found = problems(row['state'])
+        fights.append(dict(row, state=for_javascript(row['state']), problems=found,
+                           query=None if found else to_query(row)))
     return dict(path=str(doc.path or ''), dirty=doc.dirty, **extra, fights=fights)
 
 
@@ -58,24 +60,31 @@ def listing(directory):
 
 
 def edit_fight(doc, turns, fight, op, args):
-    """Apply a fight-start edit and keep any custom turn on the fight coherent with it."""
-    row = doc.rows[fight]
-    old_start = copy.deepcopy(row['start'])
-    saved_turn = row.get('turn')
+    """Apply a CombatState edit; refresh monsters if a live state changes encounter, ascension, or elite buff."""
     doc.edit(fight, op, **args)
-    if saved_turn is not None:
-        doc.set_turn(fight, sync_turn(old_start, row['start'], saved_turn, op, args, turns))
+    state = doc.rows[fight]['state']
+    if state['turn'] is not None and op == 'set_field' and args.get('field') in MONSTER_FIELDS and not problems(state):
+        fresh = turns.build(edit(state, 'to_precombat'))['state']
+        state['monsters'] = fresh['monsters']
+        doc.set_state(fight, turns.build(state)['state'])
 
 
-def turn(doc, turns, fight, turn=None, reset=False):
-    """The fight's turn as built: its saved turn, or turn (then saved), or after reset the first turn as drawn."""
+def turn(doc, turns, fight, state=None, reset=False):
+    """Evaluate the fight as a live turn: drawn turn 0 if pre-combat, or with `state` validated and saved."""
     row = doc.rows[fight]
     if reset:
-        doc.clear_turn(fight)
-    built = turns.build(row['start'], row.get('turn') if turn is None else turn)
-    if turn is not None:
-        doc.set_turn(fight, built['turn'])
-    return dict(built, dirty=doc.dirty, saved_turn='turn' in row)
+        doc.reset_turn(fight)
+    target = row['state']
+    if state is not None:
+        # Preserve exact 64-bit RNG state from the server document; JS never holds 64-bit integers.
+        candidate = copy.deepcopy(state)
+        for key in ('seed', 'misc_rng', 'potion_rng'):
+            candidate[key] = copy.deepcopy(row['state'][key])
+        target = candidate
+    built = turns.build(target)
+    if state is not None:
+        doc.set_state(fight, built['state'])
+    return dict(built, state=for_javascript(built['state']), dirty=doc.dirty, live=row['state']['turn'] is not None)
 
 
 def handler(doc, art, runs, turns):
@@ -164,7 +173,7 @@ def handler(doc, art, runs, turns):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('fights', nargs='?', type=Path, help='JSONL of {fight_id, start}; a starter fight if omitted')
+    parser.add_argument('fights', nargs='?', type=Path, help='JSONL of {fight_id, state}; a starter fight if omitted')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8750)
     parser.add_argument('--runs', type=Path, default=RUNS, help='where Browse… starts')

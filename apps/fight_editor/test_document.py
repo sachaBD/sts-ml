@@ -1,4 +1,4 @@
-"""A fights file survives open and save unchanged, and save never writes a start the simulator cannot build."""
+"""A fights file survives open and save unchanged, and save never writes a state the simulator cannot build."""
 import json
 from pathlib import Path
 import tempfile
@@ -23,7 +23,13 @@ class SaveContract(unittest.TestCase):
         Document.open(self.path).save(again)
         self.assertEqual(again.read_bytes(), self.path.read_bytes())
 
-    def test_save_refuses_unbuildable_starts_and_unasked_overwrites(self):
+    def test_open_rejects_legacy_start_rows(self):
+        legacy = self.dir / 'legacy.jsonl'
+        legacy.write_text(json.dumps({'fight_id': 'old', 'start': {}}) + '\n')
+        with self.assertRaises(ValueError):
+            Document.open(legacy)
+
+    def test_save_refuses_unbuildable_states_and_unasked_overwrites(self):
         before = self.path.read_bytes()
         doc = Document.open(self.path)
         with self.assertRaises(FileExistsError):

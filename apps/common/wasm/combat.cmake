@@ -28,7 +28,9 @@ add_library(combat_web STATIC "${LAYOUT}"
     ${ROOT}/agents/combat/nn/inventory/encoding.cpp
     ${ROOT}/environments/combat/public.cpp
     ${ROOT}/environments/combat/view.cpp
-    ${ROOT}/environments/combat/fight_start.cpp)
+    ${ROOT}/environments/combat/fight_start.cpp
+    ${ROOT}/environments/combat/turn_state.cpp
+    ${ROOT}/environments/combat/combat_state.cpp)
 target_include_directories(combat_web PUBLIC "${ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(combat_web PUBLIC sts_lightspeed)
 target_compile_options(sts_lightspeed PRIVATE -fexceptions -include algorithm)
