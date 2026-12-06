@@ -156,8 +156,10 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
                 if node.evaluation is not None and i not in terminals}
     center = readings[0]
-    radius = max(12., max(abs(reading - center) for reading in readings.values())
-                 + 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd))
+    margin = 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd)
+    if sampled_children:
+        margin = max(margin, WorldModel.tail_margin(settings.world_sd))
+    radius = max(12., max(abs(reading - center) for reading in readings.values()) + margin)
     axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
     return _infer(tree, settings, readings, terminals, axis, (center - radius, center + radius), bias_bins,
                   keep_distributions)

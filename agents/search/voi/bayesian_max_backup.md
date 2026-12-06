@@ -45,8 +45,10 @@ Each action shares one spread across its worlds. Start with three candidate
 SDs: `0.5`, `1`, and `2` times `world_sd`, with prior weights `0.25`, `0.5`,
 and `0.25`. Multiply the world likelihoods at fixed action value, spread,
 and shared evaluator error `b`, then average over spread. The explorer
-shows the posterior mean spread in log-odds; this is not the uncertainty
-about the action's mean win probability.
+shows the posterior mean spread of nonterminal worlds in log-odds. This is
+not uncertainty about the action's mean win probability. Shared NN error
+still limits how well multiple readings can pin down that mean. A larger
+`world_sd` widens the grid; check resolution on wide grids.
 
 Going down, exclude a world's own evidence before averaging over spread.
 Reused particles are not new samples. An unevaluated world supplies no

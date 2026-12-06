@@ -295,7 +295,7 @@ function renderPosterior() {
   const hint = $('posterior-hint');
   const spread = $('posterior-world-sd');
   spread.hidden = !Number.isFinite(e?.world_sd);
-  if (!spread.hidden) spread.textContent = `Estimated world spread: ${fmt(e.world_sd, 2)} log-odds SD`;
+  if (!spread.hidden) spread.textContent = `Estimated nonterminal world spread: ${fmt(e.world_sd, 2)} log-odds SD`;
   const hasGrid = !!e?.mass?.length && posteriorAxis?.length === e.mass.length;
   plot.toggleAttribute('hidden', !hasGrid);
   hint.hidden = hasGrid;

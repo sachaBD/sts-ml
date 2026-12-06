@@ -20,9 +20,17 @@ def world_kernel(axis, sd):
 
 
 class WorldModel:
+    _scales = np.array([.5, 1., 2.])
+
+    @classmethod
+    def tail_margin(cls, world_sd):
+        widest = world_sd * cls._scales[-1]
+        # Allow for the location shift needed to preserve the mean, and the world tails.
+        return widest**2 / 2 + 4 * widest
+
     def __init__(self, axis, world_sd):
         self.axis = axis
-        self.spreads = world_sd * np.array([.5, 1., 2.])
+        self.spreads = world_sd * self._scales
         # A prior symmetric around world_sd in log spread.
         self.log_prior = np.log([.25, .5, .25])[:, None, None]
         self.kernels = np.stack([world_kernel(axis, sd) for sd in self.spreads])

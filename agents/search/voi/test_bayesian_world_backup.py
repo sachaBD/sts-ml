@@ -9,10 +9,10 @@ from .bayesian_world_backup import WorldBackup, WorldModel, world_kernel
 
 
 class SampledWorldTest(unittest.TestCase):
-    def infer(self, root, *worlds, children=None):
+    def infer(self, root, *worlds, children=None, shared_sd=.4):
         action = ActionNode(*(children or range(1, len(worlds) + 1)), sampled=True)
         tree = Tree((Node(evaluation=Evaluation(root, (0.,)), actions=(action,)), *worlds))
-        return infer_grid_posterior(tree, Settings(Noise(.4, .4)), keep_distributions=True)
+        return infer_grid_posterior(tree, Settings(Noise(shared_sd, .4)), keep_distributions=True)
 
     def test_more_independent_worlds_at_same_outcome_mix_reduce_uncertainty(self):
         win, loss = (Node(evaluation=Evaluation(v, exact_terminal=True)) for v in (1., 0.))
@@ -59,12 +59,14 @@ class SampledWorldTest(unittest.TestCase):
         self.assertAlmostEqual(result.action_world_sd[0][0], self.infer(.6, Node()).action_world_sd[0][0])
 
     def test_dispersed_readings_increase_inferred_spread_and_action_uncertainty(self):
-        tight = self.infer(.5, *(Node(evaluation=Evaluation(v)) for v in (.45, .50, .55)))
-        wide = self.infer(.5, *(Node(evaluation=Evaluation(v)) for v in (.20, .50, .80)))
-        for result in (tight, wide):
-            self.assertAlmostEqual(result.actions[0][0].mean, .5)
-        self.assertLess(tight.action_world_sd[0][0], wide.action_world_sd[0][0])
-        self.assertLess(tight.actions[0][0].sd, wide.actions[0][0].sd)
+        for shared in (0., .4):
+            with self.subTest(shared_sd=shared):
+                tight = self.infer(.5, *(Node(evaluation=Evaluation(v)) for v in (.45, .50, .55)), shared_sd=shared)
+                wide = self.infer(.5, *(Node(evaluation=Evaluation(v)) for v in (.20, .50, .80)), shared_sd=shared)
+                for result in (tight, wide):
+                    self.assertAlmostEqual(result.actions[0][0].mean, .5)
+                self.assertLess(tight.action_world_sd[0][0], wide.action_world_sd[0][0])
+                self.assertLess(tight.actions[0][0].sd, wide.actions[0][0].sd)
 
     def test_world_model_centers_on_mean_probability_and_downward_excludes_own_evidence(self):
         axis = np.linspace(-14., 14., 401)
