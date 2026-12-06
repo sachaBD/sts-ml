@@ -51,7 +51,10 @@ class CombatModelsTest(unittest.TestCase):
                 {'value': 0.25, 'actions': [], 'logits': []},
                 {'value': 0.75, 'actions': [], 'logits': []},
             ],
-            'settings': {'shared_sd': 0.1, 'node_sd': 0.1, 'logit_gap_scale': 0.1, 'gap_sd': 0.2, 'bins': 32},
+            'settings': {
+                'shared_sd': 0.1, 'node_sd': 0.1, 'logit_gap_scale': 0.1, 'gap_sd': 0.2,
+                'chance_correlation': 1.0, 'deterministic_correlation': 1.0, 'bins': 32,
+            },
         }
         result = run_inference(request)
         self.assertEqual(len(result['log_odds']), 32)
