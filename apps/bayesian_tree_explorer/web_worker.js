@@ -16,7 +16,7 @@ async function loadRuntime() {
   const pyodide = await loadPyodide({indexURL: pyodideBase});
   await pyodide.loadPackage('numpy');
   pyodide.unpackArchive(await archiveResponse.arrayBuffer(), 'zip');
-  pyodide.runPython('import json\nfrom apps.bayesian_tree_explorer.server import handle_request');
+  pyodide.runPython('import json\nfrom apps.bayesian_tree_explorer.infer import handle_request');
   return pyodide;
 }
 

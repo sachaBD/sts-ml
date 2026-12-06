@@ -189,11 +189,8 @@ async function infer() {
   $('tree').classList.add('busy-tree');
   render();
   let body;
-  try {
-    body = typeof browserInfer === 'function'
-      ? await browserInfer(request)
-      : await (await fetch('/infer', {method: 'POST', body: JSON.stringify(request)})).json();
-  } catch (e) { body = {error: String(e)}; }
+  try { body = await browserInfer(request); }
+  catch (e) { body = {error: String(e)}; }
   if (mine !== seq) return;
   $('tree').classList.remove('busy-tree');
   if (body.estimates) {

@@ -16,7 +16,7 @@ PYTHON_SOURCES = (
     'agents/search/voi/bayesian_max_backup.py',
     'agents/search/voi/bayesian_mean_backup.py',
     'agents/search/voi/bayesian_grid.py',
-    'apps/bayesian_tree_explorer/server.py',
+    'apps/bayesian_tree_explorer/infer.py',
 )
 
 
