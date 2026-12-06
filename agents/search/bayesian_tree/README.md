@@ -12,8 +12,9 @@ successor and inherits its value. `Node((1, 2), evaluation)` is shorthand for
 
 `bayesian_grid.infer_grid_posterior` uses a fixed log-odds grid. It needs
 an evaluated root. Its noise and gap settings are in log-odds, while
-means and SDs are in win probability. Exact terminals are supported as sampled
-worlds and on forced chains. The explorer uses this solver; live search does not.
+means and SDs are in win probability. Exact terminals are supported on both
+deterministic and sampled actions; unobserved siblings under an exact win
+have no finite anchor and return `None`. The explorer uses this solver; live search does not.
 
 A deterministic action inherits its successor's value. A chance action
 infers its value from sampled worlds, not a fixed list of outcomes. A
