@@ -14,23 +14,18 @@ Open <http://127.0.0.1:8008/>.
 
 The static build runs the exact same Python modules (`agents/search/voi/bayesian_*.py` and `server.handle_request`) in a Web Worker through Pyodide + NumPy, with no duplicated inference code.
 
-Using the Pyodide CDN (tiny static bundle suitable for GitHub Pages):
+Rebuild and launch from the repo root (uses `build/voi-wasm/pyodide` if present, otherwise the Pyodide CDN):
+
+```sh
+make bayesian-tree-web ADDR=127.0.0.1:8008
+```
+
+Or stage manually for deployment (e.g. GitHub Pages):
 
 ```sh
 .venv/bin/python -m apps.bayesian_tree_explorer.package_web --out build/bayesian-tree-site
 ```
 
-Or bundling a local Pyodide + NumPy release for offline / LAN hosting (no CDN):
+To bundle a local Pyodide + NumPy release for offline / LAN hosting (no CDN), add `--pyodide build/voi-wasm/pyodide`. Serve over HTTP(S), not `file://`.
 
-```sh
-.venv/bin/python -m apps.bayesian_tree_explorer.package_web \
-    --out build/bayesian-tree-site --pyodide build/voi-wasm/pyodide
-```
-
-Preview over HTTP(S) (Web Workers and WASM cannot load from `file://`):
-
-```sh
-.venv/bin/python -m apps.voi_explorer.serve_web build/bayesian-tree-site
-```
-
-When you change the Python inference code or `index.html`, re-run `package_web` to stage a fresh output directory (content-hashed `assets-*` paths bust browser caches automatically).
+When you change the Python inference code or `index.html`, re-run `make bayesian-tree-web` or `package_web` (content-hashed `assets-*` paths bust browser caches automatically).
