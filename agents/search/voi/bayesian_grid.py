@@ -1,7 +1,7 @@
 """Log-odds grid backup for trees with weighted chance outcomes."""
 
 from dataclasses import dataclass
-from math import hypot, log, log1p, sqrt
+from math import erfc, hypot, log, log1p, pi, sqrt
 
 import numpy as np
 
@@ -11,6 +11,11 @@ from .bayesian_mean_backup import MeanBackup
 
 def _probability(log_odds):
     return np.exp(-np.logaddexp(0., -log_odds))
+
+
+def _normal_cdf(x):
+    # NumPy only: the explorer runs this module in Pyodide without SciPy.
+    return np.array([.5 * erfc(-value / sqrt(2)) for value in x])
 
 
 def _rescale(weights):
@@ -37,21 +42,43 @@ def _bias_grid(observed, noise, bins, bounds):
     return bias, np.exp(log_weight - log_weight.max())
 
 
+def _reading_likelihood(error, noise):
+    """Node error density: Gaussian, with the miss share moved to a Cauchy."""
+    gaussian = np.exp(-.5 * (error / noise.node_sd)**2) / (sqrt(2 * pi) * noise.node_sd)
+    miss = 1 / (pi * noise.miss_scale * (1 + (error / noise.miss_scale)**2))
+    return _rescale((1 - noise.miss_prob) * gaussian + noise.miss_prob * miss)
+
+
 class _Fork:
     def __init__(self, axis, node, settings):
         gap = axis[:, None] - axis
         # A losing action integrates up to the winner, with a half cell at the tie.
         self.quadrature = np.tril(np.ones_like(gap), -1) + .5 * np.eye(len(axis))
         self.gap = np.maximum(0., gap)
-        self.sd = settings.gap_sd
+        # The bottom cell holds every value below its upper edge.
+        self.width = axis[1] - axis[0]
+        self.edge = gap[:, 0] - .5 * self.width
+        self.settings = settings
         logits = node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
         self.centers = settings.logit_gap_scale * np.asarray(logits)
+
+    def _kernel(self, center):
+        """Loser gap density, unnormalized: a Gaussian of mass sqrt(2 pi) sd, of which the
+        blunder share is moved to a half-Cauchy."""
+        s = self.settings
+        mass = sqrt(2 * pi) * s.gap_sd
+        density = ((1 - s.blunder_prob) * np.exp(-.5 * ((self.gap - center) / s.gap_sd)**2)
+                   + s.blunder_prob * mass * 2 / (pi * s.blunder_scale * (1 + (self.gap / s.blunder_scale)**2)))
+        tail = ((1 - s.blunder_prob) * mass * _normal_cdf((center - self.edge) / s.gap_sd)
+                + s.blunder_prob * mass * (1 - 2 / pi * np.arctan(self.edge / s.blunder_scale)))
+        kernel = self.quadrature * density
+        kernel[1:, 0] = tail[1:] / self.width
+        return kernel
 
     def winners(self, child_weights):
         for winner, center in enumerate(self.centers):
             others = [i for i in range(len(self.centers)) if i != winner]
-            kernels = [self.quadrature * np.exp(-.5 * ((self.gap - (center - self.centers[i])) / self.sd)**2)
-                       for i in others]
+            kernels = [self._kernel(center - self.centers[i]) for i in others]
             yield winner, others, kernels, [child_weights[i] @ kernel.T for i, kernel in zip(others, kernels)]
 
     def upward(self, child_weights):
@@ -89,9 +116,13 @@ class GridDistributions:
     def state_median(self, node_id: int) -> float:
         mass = np.asarray(self.states[node_id])
         cdf_at_centers = np.cumsum(mass) - .5 * mass
-        if self.log_odds is not None:
-            return float(_probability(np.interp(.5, cdf_at_centers, self.log_odds)))
-        return float(np.interp(.5, cdf_at_centers, self.values))
+        if self.log_odds is None:
+            return float(np.interp(.5, cdf_at_centers, self.values))
+        # The edge cells stand for a loss and a win.
+        position = np.interp(.5, cdf_at_centers, np.arange(len(mass)))
+        if position in (0, len(mass) - 1):
+            return self.values[int(position)]
+        return float(_probability(np.interp(position, np.arange(len(mass)), self.log_odds)))
 
 
 @dataclass(frozen=True)
@@ -131,30 +162,27 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
     """Noise and gaps in log-odds; action averages and summaries in probability."""
     if value_bins < 2 or bias_bins < 2:
         raise ValueError('expected at least two bins per grid axis')
-    if tree.nodes[0].evaluation is None:
+    root = tree.nodes[0].evaluation
+    if root is None:
         raise ValueError('log-odds inference requires a root evaluation')
-    exact = [node.evaluation.value for node in tree.nodes if node.evaluation and node.evaluation.exact_terminal]
-    if exact:
-        if any(len(node.children) > 1 for node in tree.nodes):
-            raise ValueError('log-odds inference supports exact terminals only on forced chains')
-        value, = exact
-        states = (Estimate(value, 0.),) * len(tree.nodes)
-        actions = tuple((states[0],) if node.actions else () for node in tree.nodes)
-        distributions = GridDistributions((value,), ((1.,),) * len(states),
-                                          tuple(((1.,),) if row else () for row in actions))
-        return GridPosterior(states, actions, distributions if keep_distributions else None)
+    if root.exact_terminal:
+        distributions = GridDistributions((root.value,), ((1.,),), ((),))
+        return GridPosterior((Estimate(root.value, 0.),), ((),), distributions if keep_distributions else None)
+    terminals = {i: node.evaluation.value for i, node in enumerate(tree.nodes)
+                 if node.evaluation is not None and node.evaluation.exact_terminal}
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
-                if node.evaluation is not None}
+                if node.evaluation is not None and i not in terminals}
     center = readings[0]
     radius = max(12., max(abs(reading - center) for reading in readings.values())
                  + 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd))
     axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
-    return _infer(tree, settings, readings, axis, (center - radius, center + radius), bias_bins,
+    return _infer(tree, settings, readings, terminals, axis, (center - radius, center + radius), bias_bins,
                   keep_distributions)
 
 
-def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions):
+def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_distributions):
     values = _probability(axis)
+    values[[0, -1]] = 0., 1.  # The edge cells hold everything beyond the grid.
     bias, bias_weight = _bias_grid(list(readings.values()), settings.noise, bias_bins, bounds)
     shape = (len(bias), len(axis))
     up, likelihoods, normalizers, means = {}, {}, {}, {}
@@ -163,9 +191,10 @@ def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions
         node = tree.nodes[i]
         likelihood = 1.
         if i in readings:
-            residual = (readings[i] - axis - bias) / settings.noise.node_sd
-            log_weight = -.5 * residual**2
-            likelihood = np.exp(log_weight - log_weight.max())
+            likelihood = _reading_likelihood(readings[i] - axis - bias, settings.noise)
+        elif i in terminals:
+            likelihood = np.zeros(len(axis))
+            likelihood[-1 if terminals[i] else 0] = 1.
         likelihoods[i] = likelihood
         messages = []
         for j, action in enumerate(node.actions):

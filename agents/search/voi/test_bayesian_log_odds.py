@@ -23,6 +23,7 @@ class BayesianLogOddsTest(unittest.TestCase):
                 np.testing.assert_allclose(lone.distributions.states[0], fork.distributions.states[0], atol=1e-12)
 
     def test_forced_children_add_only_independent_noise_evidence(self):
+        self.settings = Settings(Noise(.4, .4, miss_prob=0.))
         for child in (.9, .6):
             with self.subTest(child=child):
                 result = self.infer(Node((1,), Evaluation(.9, (0.,))), Node(evaluation=Evaluation(child)))
@@ -54,6 +55,29 @@ class BayesianLogOddsTest(unittest.TestCase):
                                    Node(evaluation=Evaluation(endpoint, exact_terminal=True)))
                 self.assertTrue(all(e.mean == endpoint and e.sd == 0 for e in exact.states))
                 self.assertEqual(exact.distributions.state_median(0), endpoint)
+
+    def test_bad_sibling_keeps_its_reading_and_barely_moves_its_parent(self):
+        good = Node((1, 2), Evaluation(.9, (0., 0.))), Node(evaluation=Evaluation(.9))
+        alone = self.infer(*good, Node()).distributions
+        bad = self.infer(*good, Node(evaluation=Evaluation(.01))).distributions
+        self.assertLess(abs(bad.state_median(0) - alone.state_median(0)), .01)
+        self.assertLess(bad.state_median(2), .05)
+
+    def test_exact_terminals_sit_beside_other_moves(self):
+        loss = self.infer(Node((1, 2), Evaluation(.9, (0., 0.))), Node(evaluation=Evaluation(.9)),
+                          Node(evaluation=Evaluation(0., exact_terminal=True))).distributions
+        unevaluated = self.infer(Node((1, 2), Evaluation(.9, (0., 0.))), Node(evaluation=Evaluation(.9)),
+                                 Node()).distributions
+        self.assertLess(abs(loss.state_median(0) - unevaluated.state_median(0)), .01)
+        # A misread root does not move its other move's reading through the shared error.
+        win = self.infer(Node((1, 2), Evaluation(.7, (0., 0.))), Node(evaluation=Evaluation(1., exact_terminal=True)),
+                         Node(evaluation=Evaluation(.6)))
+        self.assertEqual((win.states[0].mean, win.states[0].sd), (1., 0.))
+        self.assertAlmostEqual(win.distributions.state_median(2), .6, delta=.05)
+        worlds = ActionNode(outcomes=((1, .5), (2, .5)))
+        chance = self.infer(Node(evaluation=Evaluation(.5, (0.,)), actions=(worlds,)),
+                            Node(evaluation=Evaluation(0., exact_terminal=True)), Node(evaluation=Evaluation(.8)))
+        self.assertAlmostEqual(chance.states[0].mean, .5 * chance.states[2].mean, delta=2e-3)
 
     def test_raw_logit_is_used_instead_of_rounded_probability(self):
         raw = self.infer(Node(evaluation=Evaluation(1., value_logit=8.)))

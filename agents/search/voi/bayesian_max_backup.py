@@ -84,9 +84,12 @@ class Tree:
 class Noise:
     shared_sd: float
     node_sd: float
+    miss_prob: float = .02  # share of a node's error that is a heavy-tailed miss
+    miss_scale: float = 2.  # Cauchy scale of a miss, in log-odds
 
     def __post_init__(self):
-        if not isfinite(self.shared_sd) or not isfinite(self.node_sd) or self.shared_sd < 0 or self.node_sd <= 0:
+        if (not all(map(isfinite, (self.shared_sd, self.node_sd, self.miss_prob, self.miss_scale)))
+                or self.shared_sd < 0 or self.node_sd <= 0 or not 0 <= self.miss_prob < 1 or self.miss_scale <= 0):
             raise ValueError('invalid noise scales')
 
 
@@ -95,10 +98,13 @@ class Settings:
     noise: Noise
     logit_gap_scale: float = .40
     gap_sd: float = .80
+    blunder_prob: float = .05  # share of a loser's gap prior that is a heavy-tailed blunder
+    blunder_scale: float = 4.  # half-Cauchy scale of a blunder's gap, in log-odds
 
     def __post_init__(self):
-        if (not all(map(isfinite, (self.logit_gap_scale, self.gap_sd)))
-                or self.logit_gap_scale < 0 or self.gap_sd <= 0):
+        if (not all(map(isfinite, (self.logit_gap_scale, self.gap_sd, self.blunder_prob, self.blunder_scale)))
+                or self.logit_gap_scale < 0 or self.gap_sd <= 0 or not 0 <= self.blunder_prob < 1
+                or self.blunder_scale <= 0):
             raise ValueError('invalid inference settings')
 
 
