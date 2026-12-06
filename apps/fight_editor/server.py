@@ -3,9 +3,10 @@
 The server holds the open document; the page only renders it and sends edits, so 64-bit seeds never pass
 through JavaScript numbers on their way back to disk."""
 import argparse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import threading
 from urllib.parse import parse_qs, urlsplit
 
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, POTIONS, RELICS
@@ -18,8 +19,7 @@ from .start_url import from_query, to_query
 from .turns import EXECUTABLE, TurnBuilder
 
 PAGE = Path(__file__).with_name('editor.html')
-TURN_PAGE = Path(__file__).with_name('turn.html')
-SHARED = {'/shared.js': 'text/javascript; charset=utf-8', '/shared.css': 'text/css; charset=utf-8'}
+ASSETS = {'/editor.js': 'text/javascript; charset=utf-8', '/editor.css': 'text/css; charset=utf-8'}
 RUNS = Path(__file__).resolve().parents[2] / 'runs'
 GAME_JAR = Path('/mnt/c/Program Files (x86)/Steam/steamapps/common/SlayTheSpire/desktop-1.0.jar')
 CATALOG = dict(cards=CARDS, relics=RELICS, potions=POTIONS, encounters=ENCOUNTERS, rooms=ROOMS, scalars=SCALARS)
@@ -68,23 +68,27 @@ def turn(doc, turns, fight, turn=None, reset=False):
 
 def handler(doc, art, runs, turns):
     catalog = dict(CATALOG, card_art=art.labels() if art else {})
+    doc_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
-            card = url.path.removeprefix('/art/cards/').removesuffix('.png')
-            if url.path == '/':
+            if url.path in ('/', '/turn'):
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
-            elif url.path == '/turn':
-                self.reply(200, TURN_PAGE.read_bytes(), 'text/html; charset=utf-8')
-            elif url.path in SHARED:
-                self.reply(200, PAGE.with_name(url.path[1:]).read_bytes(), SHARED[url.path])
+            elif url.path in ASSETS:
+                self.reply(200, PAGE.with_name(url.path[1:]).read_bytes(), ASSETS[url.path])
             elif url.path == '/api/catalog':
                 self.json(200, catalog)
-            elif art and card in catalog['card_art']:
-                self.reply(200, art.png(card), 'image/png', cache='max-age=86400')
+            elif art and url.path.startswith('/art/cards/') and url.path.endswith('.png'):
+                card = url.path.removeprefix('/art/cards/').removesuffix('.png')
+                if card in catalog['card_art']:
+                    self.reply(200, art.png(card), 'image/png', cache='max-age=86400')
+                else:
+                    self.json(404, dict(error='not found'))
             elif url.path == '/api/document':
-                self.json(200, view(doc))
+                with doc_lock:
+                    payload = view(doc)
+                self.json(200, payload)
             elif url.path == '/api/files':
                 directory = parse_qs(url.query).get('dir', [runs])[0]
                 try:
@@ -96,32 +100,38 @@ def handler(doc, art, runs, turns):
 
         def do_POST(self):
             nonlocal doc
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or '{}')
-            extra = {}
             try:
-                match self.path:
-                    case '/api/open':
-                        doc = Document.open(body['path'])
-                    case '/api/new':
-                        doc = Document()
-                        doc.add()
-                    case '/api/save':
-                        doc.save(body['path'], body.get('overwrite', False))
-                    case '/api/edit':
-                        doc.edit(body['fight'], body['op'], **body.get('args', {}))
-                    case '/api/url':
-                        extra['selected'] = doc.adopt(from_query(body['query'], doc.starter()))
-                    case '/api/fights' if body['op'] in FIGHT_OPS:
-                        getattr(doc, body['op'])(**body.get('args', {}))
-                    case '/api/turn':
-                        return self.json(200, turn(doc, turns, **body))
-                    case _:
-                        return self.json(404, dict(error='not found'))
-            except FileExistsError as e:
-                return self.json(409, dict(error=f'exists: {e}'))
-            except (KeyError, IndexError, TypeError, ValueError, OSError, RuntimeError) as e:
+                size = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(size) or '{}')
+            except (ValueError, json.JSONDecodeError) as e:
                 return self.json(400, dict(error=f'{type(e).__name__}: {e}'))
-            self.json(200, view(doc, **extra))
+            extra = {}
+            with doc_lock:
+                try:
+                    match self.path:
+                        case '/api/open':
+                            doc = Document.open(body['path'])
+                        case '/api/new':
+                            doc = Document()
+                            doc.add()
+                        case '/api/save':
+                            doc.save(body['path'], body.get('overwrite', False))
+                        case '/api/edit':
+                            doc.edit(body['fight'], body['op'], **body.get('args', {}))
+                        case '/api/url':
+                            extra['selected'] = doc.adopt(from_query(body['query'], doc.starter()))
+                        case '/api/fights' if body['op'] in FIGHT_OPS:
+                            getattr(doc, body['op'])(**body.get('args', {}))
+                        case '/api/turn':
+                            return self.json(200, turn(doc, turns, **body))
+                        case _:
+                            return self.json(404, dict(error='not found'))
+                except FileExistsError as e:
+                    return self.json(409, dict(error=f'exists: {e}'))
+                except (KeyError, IndexError, TypeError, ValueError, OSError, RuntimeError) as e:
+                    return self.json(400, dict(error=f'{type(e).__name__}: {e}'))
+                payload = view(doc, **extra)
+            self.json(200, payload)
 
         def json(self, code, value):
             self.reply(code, json.dumps(value).encode(), 'application/json')
@@ -155,6 +165,6 @@ def main():
     doc = Document.open(args.fights) if args.fights else Document()
     if not args.fights:
         doc.add()
-    with HTTPServer((args.host, args.port), handler(doc, art, args.runs, TurnBuilder(args.turn_builder))) as server:
+    with ThreadingHTTPServer((args.host, args.port), handler(doc, art, args.runs, TurnBuilder(args.turn_builder))) as server:
         print(f'http://{args.host}:{args.port}/', flush=True)
         server.serve_forever()
