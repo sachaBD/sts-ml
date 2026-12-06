@@ -94,6 +94,7 @@
   <section id="posterior">
     <h2 id="posterior-title">Posterior grid</h2>
     <p id="posterior-hint" class="hint" role="status"></p>
+    <p id="posterior-world-sd" class="hint" hidden></p>
     <button id="retry-inference" type="button" hidden>Retry inference</button>
     <svg id="posterior-plot" viewBox="0 0 280 108" role="img" hidden></svg>
   </section>
@@ -292,6 +293,9 @@ function renderPosterior() {
   $('posterior-title').textContent = node ? `Posterior grid · ${node.action ? 'Action' : 'State'} #${selected}` : 'Posterior grid';
   const plot = $('posterior-plot');
   const hint = $('posterior-hint');
+  const spread = $('posterior-world-sd');
+  spread.hidden = !Number.isFinite(e?.world_sd);
+  if (!spread.hidden) spread.textContent = `Estimated world spread: ${fmt(e.world_sd, 2)} log-odds SD`;
   const hasGrid = !!e?.mass?.length && posteriorAxis?.length === e.mass.length;
   plot.toggleAttribute('hidden', !hasGrid);
   hint.hidden = hasGrid;

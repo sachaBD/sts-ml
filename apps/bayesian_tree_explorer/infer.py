@@ -32,8 +32,8 @@ def run_inference(request):
     distributions = posterior.distributions
     return {'seconds': time.perf_counter() - start, 'grid': distributions.values, 'log_odds': distributions.log_odds,
             'estimates': [asdict(e) | {'mass': mass} for e, mass in zip(posterior.states, distributions.states)],
-            'actions': [[asdict(e) | {'mass': mass} for e, mass in zip(row, masses)]
-                        for row, masses in zip(posterior.actions, distributions.actions)]}
+            'actions': [[asdict(e) | {'mass': mass, 'world_sd': sd} for e, mass, sd in zip(row, masses, spreads)]
+                        for row, masses, spreads in zip(posterior.actions, distributions.actions, posterior.action_world_sd)]}
 
 
 def handle_request(request):

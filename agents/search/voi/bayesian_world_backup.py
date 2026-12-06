@@ -19,26 +19,45 @@ def world_kernel(axis, sd):
     return kernel / kernel.sum(axis=1, keepdims=True)
 
 
+class WorldModel:
+    def __init__(self, axis, world_sd):
+        self.axis = axis
+        self.spreads = world_sd * np.array([.5, 1., 2.])
+        # A prior symmetric around world_sd in log spread.
+        self.log_prior = np.log([.25, .5, .25])[:, None, None]
+        self.kernels = np.stack([world_kernel(axis, sd) for sd in self.spreads])
+
+
 class WorldBackup:
-    def __init__(self, kernel, axis, children, up, terminals):
-        self.kernel = kernel
+    def __init__(self, model, children, up, terminals):
+        self.model = model
         self.terminals = terminals
         self.log_terms = {}
         for child in children:
             if child in terminals:
-                signed = axis if terminals[child] else -axis
+                signed = model.axis if terminals[child] else -model.axis
                 self.log_terms[child] = -np.logaddexp(0., -signed)
             else:
-                likelihood = up[child] @ kernel.T
+                likelihood = up[child] @ model.kernels.transpose(0, 2, 1)
                 self.log_terms[child] = np.log(np.maximum(likelihood, np.finfo(float).tiny))
-        self.log_mass = sum(self.log_terms.values())
-        self.upward = np.exp(self.log_mass - self.log_mass.max())
+        # Worlds from the same action share a spread. Marginalize it only
+        # after multiplying their likelihoods.
+        self.log_mass = model.log_prior + sum(self.log_terms.values())
+        marginal = np.logaddexp.reduce(self.log_mass, axis=0)
+        self.upward = np.exp(marginal - marginal.max())
+
+    def spread_mean(self, outside):
+        with np.errstate(divide='ignore'):
+            context = self.log_mass + np.log(outside)
+        mass = np.exp(context - context.max())
+        weights = mass.sum(axis=(1, 2))
+        return float(self.model.spreads @ weights / weights.sum())
 
     def downward(self, outside):
         with np.errstate(divide='ignore'):
             log_outside = np.log(outside)
         for child, own in self.log_terms.items():
             if child not in self.terminals:
-                # The child's own evidence will be applied when forming its posterior.
+                # Exclude the child's evidence before marginalizing the spread.
                 context = log_outside + (self.log_mass - own)
-                yield child, np.exp(context - context.max()) @ self.kernel
+                yield child, (np.exp(context - context.max()) @ self.model.kernels).sum(axis=0)

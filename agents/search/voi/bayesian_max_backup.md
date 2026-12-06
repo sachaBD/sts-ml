@@ -37,12 +37,17 @@ The particles we evaluate are samples, not the whole distribution.
 
 A sampled terminal win contributes likelihood `p`; a loss contributes
 `1 - p`. In a nonterminal world, the true value's log-odds are Gaussian
-with SD `world_sd`. Choose the location so its mean in win probability
-is `p`. Both types of samples have mean `p`; for now we condition on
+with an unknown spread. Choose the location so its mean in win probability
+is `p` at each spread. Both types of samples have mean `p`; for now we condition on
 the sample type and do not infer how often the action ends the fight.
 
-Given `p` and the shared evaluator error `b`, sampled worlds contribute
-independent likelihoods. Going down, send each world the action's
-outside evidence and its siblings' evidence, not its own. Reused
-particles are not new samples. An unevaluated world supplies no
+Each action shares one spread across its worlds. Start with three candidate
+SDs: `0.5`, `1`, and `2` times `world_sd`, with prior weights `0.25`, `0.5`,
+and `0.25`. Multiply the world likelihoods at fixed action value, spread,
+and shared evaluator error `b`, then average over spread. The explorer
+shows the posterior mean spread in log-odds; this is not the uncertainty
+about the action's mean win probability.
+
+Going down, exclude a world's own evidence before averaging over spread.
+Reused particles are not new samples. An unevaluated world supplies no
 likelihood, and reaching the particle cap does not make `p` exact.

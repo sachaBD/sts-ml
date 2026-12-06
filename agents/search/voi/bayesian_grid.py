@@ -6,7 +6,7 @@ from math import hypot, log, log1p, sqrt
 import numpy as np
 
 from .bayesian_max_backup import Estimate, Settings, Tree
-from .bayesian_world_backup import WorldBackup, world_kernel
+from .bayesian_world_backup import WorldBackup, WorldModel
 
 
 def _probability(log_odds):
@@ -102,6 +102,7 @@ class GridPosterior:
     states: tuple[Estimate, ...]
     actions: tuple[tuple[Estimate, ...], ...]
     distributions: GridDistributions | None = None
+    action_world_sd: tuple[tuple[float | None, ...], ...] = ()
 
 
 def _summarize(values, weights, keep_distributions):
@@ -150,7 +151,8 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
         actions = tuple((states[0],) if node.actions else () for node in tree.nodes)
         distributions = GridDistributions((value,), ((1.,),) * len(states),
                                           tuple(((1.,),) if row else () for row in actions))
-        return GridPosterior(states, actions, distributions if keep_distributions else None)
+        return GridPosterior(states, actions, distributions if keep_distributions else None,
+                             tuple((None,) * len(row) for row in actions))
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
                 if node.evaluation is not None and i not in terminals}
     center = readings[0]
@@ -167,7 +169,7 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
     shape = (len(bias), len(axis))
     up, likelihoods, normalizers, worlds = {}, {}, {}, {}
     action_up = {}
-    kernel = world_kernel(axis, settings.world_sd) if any(
+    model = WorldModel(axis, settings.world_sd) if any(
         action.sampled for node in tree.nodes for action in node.actions) else None
     for i in reversed(tree.order):
         if i in terminals:
@@ -182,9 +184,9 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         messages = []
         for j, action in enumerate(node.actions):
             if action.sampled:
-                backup = WorldBackup(kernel, axis, action.children, up, terminals)
+                backup = WorldBackup(model, action.children, up, terminals)
                 worlds[i, j] = backup
-                messages.append(backup.upward)
+                messages.append(np.broadcast_to(backup.upward, shape))
             else:
                 messages.append(up[action.children[0]])
         action_up[i] = messages
@@ -196,18 +198,18 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         up[i] = _rescale(mass * likelihood)
 
     down = {0: np.broadcast_to(bias_weight, shape)}
-    states, actions = {}, {}
+    states, actions, action_world_sd = {}, {}, {}
     state_mass, action_mass = {}, {}
     for i in tree.order:
         if i in terminals:
             states[i] = Estimate(terminals[i], 0.)
-            actions[i] = state_mass[i] = action_mass[i] = ()
+            actions[i] = state_mass[i] = action_mass[i] = action_world_sd[i] = ()
             continue
         outside = down.pop(i)
         states[i], state_mass[i] = _summarize(values, outside * up[i], keep_distributions)
         node = tree.nodes[i]
         if not node.actions:
-            actions[i] = action_mass[i] = ()
+            actions[i] = action_mass[i] = action_world_sd[i] = ()
             continue
         context = _rescale(outside * likelihoods[i] / normalizers.get(i, 1.))
         messages = (context,)
@@ -216,6 +218,8 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
             messages = fork.downward(context, action_up[i])
         actions[i], action_mass[i] = zip(*(_summarize(values, prior * likelihood, keep_distributions)
                                            for prior, likelihood in zip(messages, action_up[i])))
+        action_world_sd[i] = tuple(worlds[i, j].spread_mean(message) if action.sampled else None
+                                   for j, (action, message) in enumerate(zip(node.actions, messages)))
         for j, (action, message) in enumerate(zip(node.actions, messages)):
             if action.sampled:
                 down.update((child, _rescale(m)) for child, m in worlds[i, j].downward(message))
@@ -225,4 +229,5 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
     distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
                                        tuple(action_mass[i] for i in ids), tuple(axis.tolist()), terminals or None)
                      if keep_distributions else None)
-    return GridPosterior(tuple(states[i] for i in ids), tuple(actions[i] for i in ids), distributions)
+    return GridPosterior(tuple(states[i] for i in ids), tuple(actions[i] for i in ids), distributions,
+                         tuple(action_world_sd[i] for i in ids))
