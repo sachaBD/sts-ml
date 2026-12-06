@@ -119,13 +119,13 @@ def _summarize(values, weights, keep_distributions):
     return estimate, tuple(marginal.tolist()) if keep_distributions else ()
 
 
-def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 128,
+def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 257,
                bias_bins: int = 128) -> tuple[Estimate, ...]:
     """Return state moments in node ID order."""
     return infer_grid_posterior(tree, settings, value_bins=value_bins, bias_bins=bias_bins).states
 
 
-def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 128,
+def infer_probability_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 128,
                          bias_bins: int = 128, keep_distributions: bool = False) -> GridPosterior:
     """Return state and action moments; refine the grid to assess numerical error."""
     if value_bins < 2 or bias_bins < 2:
@@ -148,25 +148,23 @@ def _log_odds_reading(evaluation):
     return log(evaluation.value) - log1p(-evaluation.value)
 
 
-def infer_log_odds_posterior(tree: Tree, settings: Settings, *, value_bins: int = 257,
-                             bias_bins: int = 128) -> GridPosterior:
-    """Deterministic backup with noise and gaps in log-odds, summaries in probability."""
+def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 257,
+                         bias_bins: int = 128, keep_distributions: bool = False) -> GridPosterior:
+    """Noise and gaps in log-odds; action averages and summaries in probability."""
     if value_bins < 2 or bias_bins < 2:
         raise ValueError('expected at least two bins per grid axis')
     if tree.nodes[0].evaluation is None:
         raise ValueError('log-odds inference requires a root evaluation')
-    if any(len(action.outcomes) > 1 for node in tree.nodes for action in node.actions):
-        raise ValueError('log-odds inference currently supports deterministic actions only')
     exact = [node.evaluation.value for node in tree.nodes if node.evaluation and node.evaluation.exact_terminal]
     if exact:
-        if any(len(node.actions) > 1 for node in tree.nodes):
+        if any(len(node.children) > 1 for node in tree.nodes):
             raise ValueError('log-odds inference supports exact terminals only on forced chains')
         value, = exact
         states = (Estimate(value, 0.),) * len(tree.nodes)
         actions = tuple((states[0],) if node.actions else () for node in tree.nodes)
         distributions = GridDistributions((value,), ((1.,),) * len(states),
                                           tuple(((1.,),) if row else () for row in actions))
-        return GridPosterior(states, actions, distributions)
+        return GridPosterior(states, actions, distributions if keep_distributions else None)
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
                 if node.evaluation is not None}
     center = readings[0]
@@ -174,7 +172,7 @@ def infer_log_odds_posterior(tree: Tree, settings: Settings, *, value_bins: int 
                  + 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd))
     axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
     return _infer(tree, settings, readings, axis, (center - radius, center + radius), bias_bins,
-                  keep_distributions=True, log_odds=True)
+                  keep_distributions, log_odds=True)
 
 
 def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions, *, log_odds):
@@ -203,7 +201,7 @@ def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions
                 messages.append(up[action.outcomes[0][0]])
             else:
                 children, weights = zip(*action.outcomes)
-                mean = MeanBackup(weights, [up[c] for c in children])
+                mean = MeanBackup(weights, [up[c] for c in children], log_odds=axis if log_odds else None)
                 means[i, j] = mean
                 messages.append(mean.upward)
         action_up[i] = messages

@@ -172,3 +172,7 @@ mean and SD in win probability, where the mean need not equal the
 median. Use the raw NN value logit when available. With only a rounded
 `0` or `1`, use the finite reading for `0.01` or `0.99`, respectively.
 An explicitly known win or loss is exact, not an NN reading.
+
+At a chance action, average the outcomes in win probability, not in
+log-odds. Then put the resulting action value back on the grid. The
+same weights and interpolation are used on both passes.

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.special import expit, logit
 
-from .bayesian_grid import infer_log_odds_posterior
+from .bayesian_grid import infer_grid_posterior
 from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree
 
 
@@ -11,7 +11,7 @@ class BayesianLogOddsTest(unittest.TestCase):
     settings = Settings(Noise(.4, .4), logit_gap_scale=.4, gap_sd=.8)
 
     def infer(self, *nodes):
-        return infer_log_odds_posterior(Tree(nodes), self.settings)
+        return infer_grid_posterior(Tree(nodes), self.settings, keep_distributions=True)
 
     def test_lone_reading_and_unobserved_actions_have_same_root_posterior(self):
         for value in (1e-5, .3, .9, 1 - 1e-5):
@@ -60,12 +60,23 @@ class BayesianLogOddsTest(unittest.TestCase):
         probability = self.infer(Node(evaluation=Evaluation(expit(8.))))
         self.assertAlmostEqual(raw.distributions.state_median(0), probability.distributions.state_median(0), places=12)
 
-    def test_requires_root_reading_and_rejects_chance_actions(self):
+    def test_requires_root_reading(self):
         with self.assertRaisesRegex(ValueError, 'root evaluation'):
             self.infer(Node())
-        chance = ActionNode(outcomes=((1, .5), (2, .5)))
-        with self.assertRaisesRegex(ValueError, 'deterministic'):
-            self.infer(Node(evaluation=Evaluation(.6, (0.,)), actions=(chance,)), Node(), Node())
+    def test_chance_averages_probabilities_and_sends_evidence_down(self):
+        action = ActionNode(outcomes=((1, .25), (2, .75)))
+        root = Node(evaluation=Evaluation(.65, (0.,)), actions=(action,))
+        unobserved = self.infer(root, Node(), Node())
+        lone = self.infer(Node(evaluation=Evaluation(.65)))
+        np.testing.assert_allclose(unobserved.distributions.states[0], lone.distributions.states[0], atol=1e-12)
+
+        observed = self.infer(root, Node(evaluation=Evaluation(.8)), Node(evaluation=Evaluation(.3)))
+        parent, first, second = (e.mean for e in observed.states)
+        self.assertAlmostEqual(parent, .25 * first + .75 * second, delta=2e-3)
+        np.testing.assert_allclose(observed.distributions.states[0], observed.distributions.actions[0][0], atol=1e-12)
+        higher = self.infer(Node(evaluation=Evaluation(.8, (0.,)), actions=(action,)),
+                            Node(evaluation=Evaluation(.8)), Node(evaluation=Evaluation(.3)))
+        self.assertGreater(higher.states[2].mean, second)
 
 
 if __name__ == '__main__':

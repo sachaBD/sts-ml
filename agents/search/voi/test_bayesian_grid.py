@@ -2,8 +2,12 @@ import unittest
 
 import numpy as np
 
-from .bayesian_grid import infer_grid
+from .bayesian_grid import infer_probability_grid_posterior
 from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree, infer, log_likelihood
+
+
+def infer_grid(tree, settings, **kwargs):
+    return infer_probability_grid_posterior(tree, settings, **kwargs).states
 
 
 def moments(estimates):

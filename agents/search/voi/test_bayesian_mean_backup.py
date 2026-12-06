@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from .bayesian_grid import infer_grid_posterior
+from .bayesian_grid import infer_probability_grid_posterior
 from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree, infer
 from .bayesian_mean_backup import MeanBackup
 
@@ -29,7 +29,7 @@ class BayesianMeanBackupTest(unittest.TestCase):
         settings = Settings(Noise(.1, .1))
         leaf = Node(evaluation=Evaluation(.7))
         tree = Tree((Node(evaluation=Evaluation(.6, (0.,)), actions=(ActionNode(outcomes=((1, 1.),)),)), leaf))
-        result = infer_grid_posterior(tree, settings)
+        result = infer_probability_grid_posterior(tree, settings)
         np.testing.assert_allclose([result.states[0].mean, result.states[0].sd],
                                    [result.actions[0][0].mean, result.actions[0][0].sd], atol=1e-14)
         np.testing.assert_allclose([result.states[0].mean, result.states[0].sd],
@@ -63,7 +63,7 @@ class BayesianMeanBackupTest(unittest.TestCase):
         values = np.asarray(samples)
         means = np.average(values, axis=0, weights=weights)
         sd = np.sqrt(np.average((values - means)**2, axis=0, weights=weights))
-        result = infer_grid_posterior(tree, settings, value_bins=bins, keep_distributions=True)
+        result = infer_probability_grid_posterior(tree, settings, value_bins=bins, keep_distributions=True)
         estimates = (*result.states, result.actions[0][1])
         np.testing.assert_allclose([(e.mean, e.sd) for e in estimates], np.column_stack((means, sd)), atol=1e-12)
         distributions = result.distributions
