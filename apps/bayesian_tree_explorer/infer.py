@@ -3,8 +3,8 @@
 from dataclasses import asdict
 import time
 
-from agents.search.voi.bayesian_grid import infer_grid_posterior
-from agents.search.voi.bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree
+from agents.search.bayesian_tree.bayesian_grid import infer_grid_posterior
+from agents.search.bayesian_tree.bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree
 
 
 def run_inference(request):

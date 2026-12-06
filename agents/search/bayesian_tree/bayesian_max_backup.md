@@ -2,7 +2,7 @@
 
 The NN evaluates a state. We use those evaluations as evidence about
 unknown true win probabilities, rather than taking the max of the NN
-scores. See [Search Tree](serach_tree.md) for the tree structure.
+scores. See [Search Tree](search_tree.md) for the tree structure.
 
 ## Log-odds backup
 
