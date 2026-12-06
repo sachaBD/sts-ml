@@ -43,6 +43,13 @@ voi-wasm: ## Compile the VOI combat session to browser WASM
 	emcmake "$$cmake_bin" -S apps/voi_combat/wasm -B "$(VOI_WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
 	"$$cmake_bin" --build "$(VOI_WASM_BUILD_DIR)" --parallel 4
 
+TURN_TREE_WASM_BUILD_DIR ?= build/turn-tree-wasm
+.PHONY: turn-tree-wasm
+turn-tree-wasm: ## Compile the turn tree's simulator and network bridge to browser WASM
+	@cmake_bin=$$(command -v cmake); \
+	emcmake "$$cmake_bin" -S apps/turn_tree/wasm -B "$(TURN_TREE_WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
+	"$$cmake_bin" --build "$(TURN_TREE_WASM_BUILD_DIR)" --parallel 4
+
 BAYESIAN_TREE_WEB_DIR ?= build/bayesian-tree-web
 ADDR ?= 127.0.0.1:8008
 PYODIDE_DIR ?= build/voi-wasm/pyodide

@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Turn tree</title>
+<style>
+  :root { --ink: #1d2433; --muted: #7a8396; --line: #e3e7ee; --bg: #f5f7fa; --accent: #3b6cf6; --accent-soft: #d5e0fd;
+          --up: #1f8a4c; --down: #d0531c; --bad: #c62828; --chip: #eef1f5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto auto 1fr;
+         font: 13px/1.4 Inter, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 14px; background: #fff; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; margin: 0 10px 0 0; white-space: nowrap; }
+  header input { flex: 1; min-width: 160px; }
+  header select { max-width: 300px; }
+  #status { flex: 1; min-width: 160px; text-align: right; font-size: 12px; color: var(--muted); overflow: hidden;
+            text-overflow: ellipsis; white-space: nowrap; }
+  #status.bad { color: var(--bad); }
+  main { display: grid; grid-template-columns: 360px 1fr; min-height: 0; }
+  #settings { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; padding: 6px 14px; background: #fff;
+              border-bottom: 1px solid var(--line); font-size: 12px; }
+  #settings h2 { margin: 0; }
+  #settings label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  #settings input { width: 70px; padding: 3px 6px; }
+  #settings .help { margin-left: auto; color: var(--muted); cursor: help; }
+  #posterior { margin: -14px -14px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fafbfd; }
+  #posterior h2 { margin: 0; align-items: center; }
+  #posterior .fold { border: 0; background: none; padding: 0 6px 0 0; color: var(--muted); font-size: 13px;
+                     transition: transform .15s; }
+  #posterior.open .fold { transform: rotate(90deg); }
+  #posterior-plot { display: block; width: 100%; margin-top: 6px; }
+  #posterior-plot text { font-size: 10px; fill: var(--muted); }
+  #posterior-plot .bins { fill: var(--accent-soft); stroke: var(--accent); stroke-width: .4; }
+  #posterior-plot .mean { stroke: var(--accent); stroke-dasharray: 4 3; }
+  #posterior-plot .sample { fill: var(--ink); }
+  #posterior-plot .axis { stroke: var(--line); }
+  .vbar { position: relative; height: 14px; margin-top: 4px; }
+  .vbar .track { position: absolute; left: 0; right: 0; top: 4px; height: 6px; border-radius: 3px; background: #eef0f4; }
+  .vbar .band { position: absolute; top: 4px; height: 6px; border-radius: 3px; background: var(--accent-soft); }
+  .vbar .mean { position: absolute; top: 0; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
+  .vbar .sample { position: absolute; top: 0; margin-left: -4px; border: 4px solid transparent; border-top: 5px solid var(--ink); }
+  aside { background: #fff; padding: 14px; overflow: auto; }
+  #left { border-right: 1px solid var(--line); }
+  h2 { margin: 14px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+       display: flex; justify-content: space-between; }
+  h2:first-child { margin-top: 0; }
+  input, select, button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: #c3cbd8; }
+  button:disabled { opacity: .45; cursor: default; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .chip { background: var(--chip); border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+  .chip.attack { background: #f8e1dc; } .chip.skill { background: #dde7f6; } .chip.power { background: #f6ecd2; }
+  .chip.curse, .chip.status { background: #e6e1ea; }
+  .who { display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px; }
+  .bar { height: 5px; background: var(--chip); border-radius: 3px; overflow: hidden; margin: 3px 0; }
+  .bar > div { height: 100%; background: var(--bad); }
+  .result { font-size: 16px; font-weight: 700; } .result.won { color: var(--up); } .result.lost { color: var(--bad); }
+  .moves { display: grid; gap: 4px; }
+  .move { display: grid; grid-template-columns: 28px 1fr auto; gap: 6px; align-items: center; padding: 4px 6px;
+          border: 1px solid var(--line); border-radius: 6px; }
+  .move.expanded { border-color: var(--accent-soft); background: #f6f8ff; cursor: pointer; }
+  .move.selected { border-color: var(--accent); }
+  .move button { padding: 0; width: 26px; height: 24px; color: var(--accent); }
+  .move .p { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; text-align: right; }
+  .move .pbar { grid-column: 2 / 4; height: 3px; background: var(--accent-soft); border-radius: 2px; }
+  .move .pbar > div { height: 100%; background: var(--accent); border-radius: 2px; }
+  #canvas.panning, #canvas.panning * { cursor: grabbing; user-select: none; }
+  #canvas { overflow: auto; position: relative; cursor: grab; touch-action: none; background-image: radial-gradient(#dde2ea 1px, transparent 1px);
+            background-size: 18px 18px; }
+  #tree { position: relative; transform-origin: top left; margin: 24px; }
+  #edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  #edges path { fill: none; stroke: #c3cbd8; stroke-width: 1.5; }
+  .node { position: absolute; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+          cursor: pointer; box-shadow: 0 1px 3px rgba(20,30,50,.08); font-variant-numeric: tabular-nums; }
+  .node:hover { border-color: #b9c3d3; }
+  .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .node.action { background: #eef4ff; }
+  .node.won { border-left: 4px solid var(--up); } .node.lost { border-left: 4px solid var(--bad); }
+  .node .top { display: flex; justify-content: space-between; gap: 4px; font-weight: 600; white-space: nowrap; }
+  .node .top span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .node .line { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .node .mu { color: var(--ink); font-weight: 600; }
+  .node .del { border: 0; background: none; padding: 0 2px; color: var(--muted); line-height: 1; }
+  .node .del:hover { color: var(--bad); }
+  .node .world { padding: 0 6px; font-size: 11px; color: var(--accent); }
+  .busy .node { opacity: .6; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .row > span { width: 110px; color: var(--muted); }
+  .row input { width: 80px; }
+  #zoom output { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #zoom { position: sticky; left: 8px; top: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; background: #fff;
+          padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
+  dialog { width: min(720px, 90vw); max-height: 80vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  .browser-head { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line);
+                  position: sticky; top: 0; background: #fff; }
+  #browser-dir { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  #browser-list { list-style: none; margin: 0; padding: 6px; }
+  #browser-list li { padding: 5px 8px; border-radius: 5px; cursor: pointer; font-family: ui-monospace, monospace; }
+  #browser-list li:hover { background: var(--chip); }
+  #browser-list li.dir { color: #3f6fae; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Turn tree</h1>
+  <input id="fights-path" placeholder="fights .jsonl with turns from the turn builder">
+  <button id="browse">Browse…</button>
+  <select id="fight"></select>
+  <select id="model" title="combat network (CPU export), run in the browser"></select>
+  <span id="status">loading…</span>
+</header>
+<div id="settings">
+  <h2>Backup</h2>
+  <label>shared_sd <input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></label>
+  <label>node_sd <input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></label>
+  <label>logit_gap_scale <input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></label>
+  <label>gap_sd <input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></label>
+  <label>grid bins <input type="number" id="bins" step="32" min="2" value="128"></label>
+  <span class="help" title="Click a card to see its state and legal moves. ▶ plays a move: the simulator steps it and the network values the new state. Playing it again (▶ or + world) uses the next world: another draw of the hidden cards and rolls, each its own card. Bars: ▼ the network's value v, the tick and band the backup's μ ± sd.">how to (hover)</span>
+</div>
+<main>
+  <aside id="left"><div class="muted">Pick a fights file, a fight and a model.</div></aside>
+  <div id="canvas">
+    <div id="zoom" title="drag the background to pan; Ctrl/⌘ + wheel to zoom">
+      <button id="zoom-out" aria-label="Zoom out">−</button><output id="zoom-level">100%</output>
+      <button id="zoom-in" aria-label="Zoom in">+</button><button id="reset-view" disabled>Reset view</button></div>
+    <div id="tree"><svg id="edges"></svg></div>
+  </div>
+</main>
+<dialog id="browser">
+  <div class="browser-head"><button id="browser-up">↑</button><span id="browser-dir"></span><button id="browser-close">Close</button></div>
+  <ul id="browser-list"></ul>
+</dialog>
+<script>
+'use strict';
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
+const $ = id => document.getElementById(id);
+const pretty = name => String(name).toLowerCase().split('_').map(w => w && w[0].toUpperCase() + w.slice(1)).join(' ');
+const fmt = (x, d = 2) => x == null ? '—' : x.toFixed(d).replace(/^0\./, '.');
+
+// Builds DOM nodes; text is never parsed as HTML.
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key === 'class') node.className = value;
+    else if (key === 'style') node.style.cssText = value;
+    else if (value !== false && value != null) node[key] = value;
+  }
+  node.append(...children.flat().filter(n => n != null && n !== false));
+  return node;
+}
+
+function status(text, bad = false) {
+  $('status').textContent = text;
+  $('status').className = bad ? 'bad' : '';
+}
+
+async function get(url) {
+  const response = await fetch(url);
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error);
+  return value;
+}
+
+// The simulator's move text, e.g. '{ use card (0) (Bash,9,2,2) -> (0) JAW_WORM }' as 'Bash → Jaw Worm'.
+function describe(desc) {
+  const text = desc.replace(/^\{ | \}$/g, '');
+  const card = text.match(/^use card \(\d+\) \(([^,]+),[^)]*\)(?: -> \(\d+\) (\w+))?$/);
+  if (card) return card[1] + (card[2] ? ` → ${pretty(card[2])}` : '');
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+const softmax = logits => {
+  const top = Math.max(...logits), e = logits.map(l => Math.exp(l - top)), sum = e.reduce((a, b) => a + b, 0);
+  return e.map(x => x / sum);
+};
+
+// ---- worker ----
+const worker = new Worker('./worker.js');
+const waiting = new Map();
+let nextMessage = 0;
+worker.onmessage = ({data: {id, result, error}}) => {
+  const {resolve, reject} = waiting.get(id);
+  waiting.delete(id);
+  error ? reject(new Error(error)) : resolve(result);
+};
+const rpc = message => new Promise((resolve, reject) => {
+  const id = ++nextMessage;
+  waiting.set(id, {resolve, reject});
+  worker.postMessage({id, ...message});
+});
+const sim = command => rpc({op: 'call', command});
+
+// ---- tree ----
+// State cards hold a simulator state (by its WASM id); action cards a move, with one state card per world played.
+let fightRows = [], modelLoaded = false, nodes = [], selected = 0, estimates = {}, posteriorAxis = [], busy = 0;
+const states = () => nodes.filter(n => n && n.kind === 'state');
+
+function addState(result, parent, world) {
+  const node = {id: nodes.length, kind: 'state', parent, children: [], wasm: result.id, view: result.view,
+                value: result.value, logits: result.logits, over: result.over, won: result.won,
+                world: parent == null ? null : world};
+  nodes.push(node);
+  if (parent != null) nodes[parent].children.push(node.id);
+  return node;
+}
+
+// Plays the move from the state card in its action's next world (or `world`), as a new state card.
+async function expand(stateId, bits, world) {
+  const state = nodes[stateId];
+  let action = state.children.map(a => nodes[a]).find(a => a.bits === bits);
+  if (!action) {
+    const index = state.view.legal.findIndex(m => m.bits === bits);
+    action = {id: nodes.length, kind: 'action', parent: stateId, children: [], bits, index,
+              desc: describe(state.view.legal[index].desc), nextWorld: 0};
+    nodes.push(action);
+    state.children.push(action.id);
+  }
+  world ??= action.nextWorld;
+  action.nextWorld = Math.max(action.nextWorld, world + 1);
+  return addState(await sim({op: 'step', node: state.wasm, bits, world}), action.id, world);
+}
+
+// Every step that built the tree, as [parent state's position among states, move bits, world], in build order.
+function recipe() {
+  const order = states(), position = new Map(order.map((s, i) => [s.id, i]));
+  return order.slice(1).map(s => [position.get(nodes[s.parent].parent), nodes[s.parent].bits, s.world]);
+}
+
+async function rebuild(steps = recipe()) {
+  const row = fightRows[+$('fight').value];
+  if (!row || !modelLoaded) return;
+  await work('building tree…', async () => {
+    const root = await sim({op: 'open', state_json: row.state_json});
+    nodes = [];
+    estimates = {};
+    posteriorAxis = [];
+    addState(root, null);
+    const built = [nodes[0]];
+    for (const [parent, bits, world] of steps) built.push(await expand(built[parent].id, bits, world));
+    selected = Math.min(selected, nodes.length - 1);
+    if (!nodes[selected]) selected = 0;
+  });
+  changed();
+}
+
+function remove(id) {
+  const node = nodes[id], parent = nodes[node.parent];
+  const drop = n => { nodes[n].children.forEach(drop); nodes[n] = null; };
+  drop(id);
+  parent.children = parent.children.filter(c => c !== id);
+  if (parent.kind === 'action' && !parent.children.length) remove(parent.id);
+  // Keep ids dense: rebuild from what is left.
+  const steps = recipe();
+  rebuild(steps);
+}
+
+async function work(label, task) {
+  busy++;
+  status(label);
+  document.body.classList.add('busy');
+  try {
+    await task();
+    status('');
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    if (!--busy) document.body.classList.remove('busy');
+  }
+}
+
+// ---- backup ----
+let backupSeq = 0, backupTimer;
+function changed() {
+  syncUrl();
+  render();
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(backup, 150);
+}
+
+async function backup() {
+  const mine = ++backupSeq, order = states();
+  if (!order.length) return;
+  const index = new Map(order.map((s, i) => [s.id, i]));
+  const request = {
+    nodes: order.map(s => ({
+      value: s.value,
+      exact_terminal: Boolean(s.over && s.parent != null && nodes[s.parent].children.length > 1),
+      actions: s.children.map(a => nodes[a].children.map(c => index.get(c))),
+      logits: s.children.map(a => s.logits[nodes[a].index]),
+    })),
+    settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
+  };
+  let body;
+  try {
+    const response = await fetch('/api/backup', {method: 'POST', body: JSON.stringify(request)});
+    body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+  } catch (e) {
+    if (mine === backupSeq) status(`backup: ${e.message}`, true);
+    return;
+  }
+  if (mine !== backupSeq) return;
+  estimates = {};
+  posteriorAxis = body.log_odds ?? [];
+  order.forEach((s, i) => {
+    estimates[s.id] = body.estimates[i];
+    s.children.forEach((a, j) => { estimates[a] = body.actions[i][j]; });
+  });
+  if (!busy) status(`backup ${fmt(body.seconds)} s`);
+  render();
+}
+
+// ---- rendering ----
+const W = 168, H_STATE = 86, H_ACTION = 90, GX = 184, GY = 124;
+
+// The 0–1 track with the backup's μ ± sd band and μ tick, and ▼ at the network's value when there is one.
+function valueBar(id, value) {
+  const e = estimates[id], at = x => `${100 * Math.min(1, Math.max(0, x))}%`;
+  return h('div', {class: 'vbar'}, h('div', {class: 'track'}),
+    e ? h('div', {class: 'band', style: `left:${at(e.mean - e.sd)};right:calc(100% - ${at(e.mean + e.sd)})`}) : null,
+    e ? h('div', {class: 'mean', style: `left:${at(e.mean)}`}) : null,
+    value != null ? h('div', {class: 'sample', style: `left:${at(value)}`}) : null);
+}
+
+function layout() {
+  const pos = {};
+  let leaf = 0;
+  (function place(id, depth) {
+    const n = nodes[id];
+    n.children.forEach(c => place(c, depth + 1));
+    pos[id] = {x: n.children.length ? n.children.reduce((s, c) => s + pos[c].x, 0) / n.children.length : leaf++, depth};
+  })(0, 0);
+  return pos;
+}
+
+const mu = id => estimates[id] ? `μ ${fmt(estimates[id].mean)} ±${fmt(estimates[id].sd)}` : '';
+
+function stateSummary(s) {
+  if (s.over) return s.won ? 'won' : 'lost';
+  const p = s.view.player, alive = s.view.monsters.filter(m => m.alive);
+  return `HP ${p.hp} ⚡${p.energy}${p.block ? ` 🛡${p.block}` : ''} · ${alive.map(m => m.hp).join('/')}`;
+}
+
+function renderTree() {
+  const tree = $('tree');
+  [...tree.querySelectorAll('.node')].forEach(n => n.remove());
+  if (!nodes[0]) return;
+  const pos = layout(), at = id => ({x: pos[id].x * GX, y: pos[id].depth * GY});
+  let edges = '', width = 0, height = 0;
+  for (const n of nodes) {
+    if (!n) continue;
+    const {x, y} = at(n.id), action = n.kind === 'action';
+    width = Math.max(width, x + W);
+    height = Math.max(height, y + H_STATE);
+    for (const c of n.children) {
+      const to = at(c);
+      const y0 = y + (action ? H_ACTION : H_STATE), mid = (y0 + to.y) / 2;
+      edges += `<path d="M${x + W / 2},${y0} C${x + W / 2},${mid} ${to.x + W / 2},${mid} ${to.x + W / 2},${to.y}"/>`;
+    }
+    const del = n.id ? h('button', {class: 'del', title: 'delete subtree', onclick: e => { e.stopPropagation(); remove(n.id); }}, '×') : null;
+    const card = action
+      ? h('div', {class: 'node action', style: `left:${x}px;top:${y}px;width:${W}px;height:${H_ACTION}px`},
+          h('div', {class: 'top'}, h('span', {title: n.desc}, n.desc), del),
+          h('div', {class: 'line'}, h('span', {}, `p ${fmt(softmax(nodes[n.parent].logits)[n.index])}`), h('span', {class: 'mu'}, mu(n.id))),
+          h('div', {class: 'line'}, h('span', {}, `${n.nextWorld} world${n.nextWorld === 1 ? '' : 's'}`),
+            h('button', {class: 'world', title: 'play it in another world',
+                         onclick: e => { e.stopPropagation(); step(n.parent, n.bits); }}, '+ world')),
+          valueBar(n.id, null))
+      : h('div', {class: `node${n.over ? (n.won ? ' won' : ' lost') : ''}`, style: `left:${x}px;top:${y}px;width:${W}px;height:${H_STATE}px`},
+          h('div', {class: 'top'}, h('span', {}, `#${n.id} · ${n.world == null ? 'root' : `w${n.world}`}`), del),
+          h('div', {class: 'line'}, h('span', {}, `v ${fmt(n.value)}`), h('span', {class: 'mu'}, mu(n.id))),
+          h('div', {class: 'line'}, h('span', {}, stateSummary(n))),
+          valueBar(n.id, n.value));
+    card.classList.toggle('selected', n.id === selected);
+    card.addEventListener('click', () => { selected = n.id; render(); });
+    tree.append(card);
+  }
+  $('edges').innerHTML = edges;
+  $('edges').setAttribute('width', width);
+  $('edges').setAttribute('height', height);
+  tree.style.width = `${width}px`;
+  tree.style.height = `${height}px`;
+}
+
+function cardsLine(cards) {
+  return h('div', {class: 'chips'}, cards.length ? cards.map(c => h('span', {class: `chip ${c.type}`, title: c.type},
+    `${c.name}${c.upgraded ? '+' : ''}${c.cost_for_turn >= 0 ? ` ${c.cost_for_turn}` : ''}`)) : h('span', {class: 'muted'}, 'none'));
+}
+
+function statusChips(map) {
+  const entries = Object.entries(map);
+  return entries.length ? h('div', {class: 'chips'}, entries.map(([k, v]) => h('span', {class: 'chip'}, `${pretty(k)} ${v}`))) : null;
+}
+
+// The selected card's posterior over its value (the backup's grid), as the tree explorer draws it; folds away.
+let posteriorOpen = localStorage.getItem('turn-tree-posterior') !== 'closed';
+function posterior(node) {
+  const e = estimates[node.id];
+  const fold = h('button', {class: 'fold', title: posteriorOpen ? 'minimise' : 'show', onclick: () => {
+    posteriorOpen = !posteriorOpen;
+    localStorage.setItem('turn-tree-posterior', posteriorOpen ? 'open' : 'closed');
+    render();
+  }}, '>');
+  const title = h('h2', {}, h('span', {}, fold, `Posterior · ${node.kind === 'state' ? `#${node.id}` : node.desc}`),
+    h('span', {style: 'text-transform:none'}, e ? `μ ${fmt(e.mean, 3)} · σ ${fmt(e.sd, 3)}` : ''));
+  const section = h('section', {id: 'posterior', class: posteriorOpen ? 'open' : ''}, title);
+  if (!posteriorOpen) return section;
+  if (Number.isFinite(e?.world_sd)) {
+    section.append(h('div', {class: 'muted', style: 'margin-top:4px'},
+      `Estimated nonterminal world spread: ${fmt(e.world_sd, 2)} log-odds SD`));
+  }
+  if (!e?.mass?.length || posteriorAxis.length !== e.mass.length) {
+    section.append(h('div', {class: 'muted'}, node.over && e ? 'exact terminal' : 'no posterior yet'));
+    return section;
+  }
+  const x = 10, width = 310, top = 20, base = 86;
+  const step = posteriorAxis[1] - posteriorAxis[0];
+  const probability = theta => 1 / (1 + Math.exp(-theta));
+  const edges = [probability(posteriorAxis[0] - step / 2), ...posteriorAxis.map(t => probability(t + step / 2))];
+  let first = 0, last = e.mass.length - 1, tail = 0;
+  while (first < last && (tail += e.mass[first]) < .001) first++;
+  tail = 0;
+  while (last > first && (tail += e.mass[last]) < .001) last--;
+  let lo = Math.min(edges[first], e.mean), hi = Math.max(edges[last + 1], e.mean);
+  if (hi - lo < Number.EPSILON) {
+    lo = Math.max(0, e.mean - .000001);
+    hi = Math.min(1, e.mean + .000001);
+  }
+  const toX = p => x + width * (p - lo) / (hi - lo);
+  const density = e.mass.slice(first, last + 1).map((mass, i) => {
+    const binWidth = edges[first + i + 1] - edges[first + i];
+    return binWidth > 0 ? mass / binWidth : 0;
+  });
+  const peak = Math.max(...density);
+  const bars = peak ? density.map((d, i) => {
+    const left = edges[first + i], right = edges[first + i + 1], height = (base - top) * d / peak;
+    return `M${toX(left)},${base}v${-height}h${toX(right) - toX(left)}v${height}z`;
+  }).join('') : '';
+  const sample = node.kind === 'state' && node.value >= lo && node.value <= hi
+    ? `<path class="sample" d="M${toX(node.value) - 4},${base + 1} l8,0 l-4,6 z"/>` : '';
+  const digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(hi - lo)) + 1));
+  const tick = q => fmt(lo + q * (hi - lo), digits);
+  const plot = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  plot.id = 'posterior-plot';
+  plot.setAttribute('viewBox', `0 0 ${width + 2 * x} 110`);
+  plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
+    + `<path class="mean" d="M${toX(e.mean)},${top}V${base}"/>${sample}`
+    + `<text x="${x}" y="12">Probability density</text>`
+    + `<text x="${x + width}" y="12" text-anchor="end">${node.kind === 'state' ? `▼ v ${fmt(node.value, 3)}` : ''}</text>`
+    + `<text x="${x}" y="104">${tick(0)}</text><text x="${x + width / 2}" y="104" text-anchor="middle">${tick(.5)}</text>`
+    + `<text x="${x + width}" y="104" text-anchor="end">${tick(1)}</text>`;
+  section.append(plot);
+  return section;
+}
+
+function renderLeft() {
+  const node = nodes[selected];
+  if (!node) return;
+  const state = node.kind === 'state' ? node : nodes[node.parent];
+  const v = state.view, p = v.player;
+  const header = h('h2', {style: 'margin-top:0'}, `#${state.id} · turn ${v.turn + 1}`,
+    h('span', {style: 'text-transform:none'}, `${state.world == null ? 'root' : `world ${state.world}`} · v ${fmt(state.value)}${estimates[state.id] ? ` · ${mu(state.id)}` : ''}`));
+  const result = state.over ? h('div', {class: `result ${state.won ? 'won' : 'lost'}`}, state.won ? 'Won' : 'Lost') : null;
+  const player = h('div', {},
+    h('div', {class: 'who'}, h('span', {}, 'Ironclad'), h('span', {}, `${p.hp}/${p.max_hp}${p.block ? `  🛡${p.block}` : ''}  ⚡${p.energy}/${p.energy_per_turn}`)),
+    h('div', {class: 'bar'}, h('div', {style: `width:${100 * p.hp / p.max_hp}%`})), statusChips(p.statuses),
+    v.potions.some(Boolean) ? h('div', {class: 'muted'}, `potions: ${v.potions.map(x => x ? pretty(x) : '—').join(', ')}`) : null);
+  const monsters = v.monsters.map(m => h('div', {style: m.alive ? '' : 'opacity:.45'},
+    h('div', {class: 'who'}, h('span', {}, pretty(m.id)), h('span', {}, `${m.hp}/${m.max_hp}${m.block ? `  🛡${m.block}` : ''}`)),
+    h('div', {class: 'bar'}, h('div', {style: `width:${100 * m.hp / m.max_hp}%`})),
+    m.alive && m.intent ? h('div', {class: 'muted'}, `▶ ${pretty(m.intent)}${m.intent_damage != null ? ` — ${m.intent_damage}${m.intent_hits > 1 ? `×${m.intent_hits}` : ''}` : ''}`) : null,
+    statusChips(m.statuses)));
+  const piles = h('div', {}, h('h2', {}, 'Hand', h('span', {}, v.kind === 'play' ? '' : v.kind)), cardsLine(v.hand),
+    ...['draw', 'discard', 'exhaust'].map(k => h('details', {}, h('summary', {class: 'muted'}, `${k} ${v[k].length}`), cardsLine(v[k]))));
+
+  const probs = state.logits.length ? softmax(state.logits) : [];
+  const order = v.legal.map((m, i) => i).sort((a, b) => (probs[b] ?? 0) - (probs[a] ?? 0));
+  const moves = h('div', {class: 'moves'}, order.map(i => {
+    const m = v.legal[i], action = state.children.map(a => nodes[a]).find(a => a.bits === m.bits);
+    return h('div', {class: `move${action ? ' expanded' : ''}${action && action.id === selected ? ' selected' : ''}`,
+                     onclick: () => action && (selected = action.id, render())},
+      h('button', {title: action ? 'play it in another world' : 'play it', disabled: busy > 0,
+                   onclick: e => { e.stopPropagation(); step(state.id, m.bits); }}, '▶'),
+      h('span', {}, describe(m.desc), action ? h('span', {class: 'muted'}, `  ${mu(action.id)} · ${action.nextWorld}w`) : null),
+      h('span', {class: 'p'}, `${(100 * (probs[i] ?? 0)).toFixed(1)}%`),
+      h('div', {class: 'pbar'}, h('div', {style: `width:${100 * (probs[i] ?? 0)}%`})));
+  }));
+  $('left').replaceChildren(...[posterior(node), header, result, player].filter(Boolean), h('h2', {}, 'Monsters'), ...monsters, piles,
+    h('h2', {}, 'Legal moves', h('span', {}, state.over ? '' : `v ${fmt(state.value)}`)),
+    v.legal.length ? moves : h('div', {class: 'muted'}, 'none'));
+}
+
+function render() {
+  renderTree();
+  renderLeft();
+}
+
+async function step(stateId, bits) {
+  if (busy) return;
+  let child;
+  await work('stepping…', async () => { child = await expand(stateId, bits); });
+  if (child) selected = child.id;
+  changed();
+}
+
+// ---- loading ----
+function syncUrl() {
+  const query = new URLSearchParams({fights: $('fights-path').value, fight: fightRows[+$('fight').value]?.fight_id ?? '',
+                                     model: $('model').value});
+  SETTINGS.forEach(k => query.set(k, $(k).value));
+  const steps = recipe();
+  if (steps.length) query.set('tree', steps.map(s => s.join('.')).join('_'));
+  history.replaceState(null, '', '?' + query);
+}
+
+async function loadModel() {
+  modelLoaded = false;
+  await work('loading model…', async () => {
+    await rpc({op: 'load', model: `./models/${encodeURI($('model').value)}/web-model.json`});
+    modelLoaded = true;
+  });
+  await rebuild();
+}
+
+async function loadFights(path, fightId) {
+  await work('reading fights…', async () => {
+    fightRows = await get(`/api/fights?path=${encodeURIComponent(path)}`);
+    $('fights-path').value = path;
+    $('fight').replaceChildren(...fightRows.map((f, i) => h('option', {value: i, selected: f.fight_id === fightId},
+      `${f.live ? '● ' : ''}${f.fight_id} — ${pretty(f.encounter)}`)));
+    if (fightId == null) $('fight').value = Math.max(0, fightRows.findIndex(f => f.live));
+  });
+}
+
+let browsing;
+async function browse(dir) {
+  try {
+    const list = await get('/api/files' + (dir ? `?dir=${encodeURIComponent(dir)}` : ''));
+    browsing = list.dir;
+    $('browser-dir').textContent = list.dir;
+    $('browser-up').onclick = () => browse(list.parent);
+    $('browser-list').replaceChildren(...list.entries.map(e => h('li', {class: e.dir ? 'dir' : '',
+      onclick: async () => {
+        if (e.dir) return browse(e.path);
+        $('browser').close();
+        await loadFights(e.path);
+        nodes = [];
+        selected = 0;
+        await rebuild([]);
+      }}, e.dir ? `${e.name}/` : e.name)));
+    if (!$('browser').open) $('browser').showModal();
+  } catch (e) {
+    status(e.message, true);
+  }
+}
+
+$('browse').onclick = () => browse(browsing);
+$('browser-close').onclick = () => $('browser').close();
+$('fights-path').addEventListener('keydown', async e => {
+  if (e.key !== 'Enter') return;
+  await loadFights(e.target.value.trim());
+  selected = 0;
+  await rebuild([]);
+});
+$('fight').onchange = () => { selected = 0; rebuild([]); };
+$('model').onchange = loadModel;
+SETTINGS.forEach(k => $(k).addEventListener('change', changed));
+// Pan and zoom, as the tree explorer does: drag the background (or middle-drag) to pan, Ctrl/⌘ + wheel to zoom.
+const canvas = $('canvas');
+const view = {x: 0, y: 0, scale: 1};
+const MIN_ZOOM = .25, MAX_ZOOM = 3, ZOOM_STEP = 1.25;
+let drag = null;
+
+function updateResetView() {
+  $('reset-view').disabled = view.x === 0 && view.y === 0 && view.scale === 1 && canvas.scrollLeft === 0 && canvas.scrollTop === 0;
+}
+
+function moveView(x, y, scale = view.scale) {
+  Object.assign(view, {x, y, scale});
+  $('tree').style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  canvas.style.backgroundPosition = `${x}px ${y}px`;
+  $('zoom-level').value = `${Math.round(scale * 100)}%`;
+  $('zoom-out').disabled = scale === MIN_ZOOM;
+  $('zoom-in').disabled = scale === MAX_ZOOM;
+  updateResetView();
+}
+
+function zoomAt(scale, x, y) {
+  scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
+  if (scale === view.scale) return;
+  const tree = $('tree').getBoundingClientRect(), shift = 1 - scale / view.scale;
+  moveView(view.x + (x - tree.left) * shift, view.y + (y - tree.top) * shift, scale);
+}
+
+function zoomCenter(factor) {
+  const bounds = canvas.getBoundingClientRect();
+  zoomAt(view.scale * factor, bounds.left + canvas.clientWidth / 2, bounds.top + canvas.clientHeight / 2);
+}
+
+$('zoom-in').onclick = () => zoomCenter(ZOOM_STEP);
+$('zoom-out').onclick = () => zoomCenter(1 / ZOOM_STEP);
+canvas.addEventListener('wheel', ev => {
+  if (!(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault();
+  if (!drag && ev.deltaY) zoomAt(view.scale * ZOOM_STEP ** -Math.sign(ev.deltaY), ev.clientX, ev.clientY);
+}, {passive: false});
+canvas.addEventListener('pointerdown', ev => {
+  if (drag || !(ev.button === 1 || (ev.button === 0 && !ev.target.closest('.node, #zoom')))) return;
+  ev.preventDefault();
+  drag = {id: ev.pointerId, x: ev.clientX - view.x, y: ev.clientY - view.y};
+  canvas.setPointerCapture(ev.pointerId);
+  canvas.classList.add('panning');
+});
+canvas.addEventListener('pointermove', ev => {
+  if (drag?.id === ev.pointerId) moveView(ev.clientX - drag.x, ev.clientY - drag.y);
+});
+canvas.addEventListener('lostpointercapture', ev => {
+  if (drag?.id !== ev.pointerId) return;
+  drag = null;
+  canvas.classList.remove('panning');
+});
+canvas.addEventListener('scroll', updateResetView);
+$('reset-view').onclick = () => {
+  canvas.scrollTo(0, 0);
+  moveView(0, 0, 1);
+};
+
+(async () => {
+  const query = new URLSearchParams(location.search);
+  SETTINGS.forEach(k => query.has(k) && ($(k).value = query.get(k)));
+  const models = await get('/api/models');
+  $('model').replaceChildren(...models.map(m => h('option', {value: m.path}, m.path)));
+  if (query.get('model')) $('model').value = query.get('model');
+  if (query.get('fights')) await loadFights(query.get('fights'), query.get('fight'));
+  const steps = (query.get('tree') ?? '').split('_').filter(Boolean).map(s => s.split('.').map(Number));
+  modelLoaded = false;
+  await work('loading model…', async () => {
+    await rpc({op: 'load', model: `./models/${encodeURI($('model').value)}/web-model.json`});
+    modelLoaded = true;
+  });
+  await rebuild(steps);
+  if (!fightRows.length) status('pick a fights file');
+})();
+</script>
+</body>
+</html>
