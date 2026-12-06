@@ -1,12 +1,16 @@
-"""Grid sum-product inference for trees with weighted chance outcomes."""
+"""Log-odds grid backup for trees with weighted chance outcomes."""
 
 from dataclasses import dataclass
-from math import hypot, sqrt
+from math import hypot, log, log1p, sqrt
 
 import numpy as np
 
 from .bayesian_max_backup import Estimate, Settings, Tree
 from .bayesian_mean_backup import MeanBackup
+
+
+def _probability(log_odds):
+    return np.exp(-np.logaddexp(0., -log_odds))
 
 
 def _rescale(weights):
@@ -16,9 +20,8 @@ def _rescale(weights):
     return weights / peak
 
 
-def _bias_grid(tree, noise, bins):
-    observed = [node.evaluation.value for node in tree.nodes if node.evaluation is not None]
-    if not observed or not noise.shared_sd:
+def _bias_grid(observed, noise, bins, bounds):
+    if not noise.shared_sd:
         return np.zeros((1, 1)), np.ones((1, 1))
     # For any fixed assignment of true values, b's conditional mean is in
     # this interval and its conditional SD is constant. Cover all such Gaussians.
@@ -27,24 +30,19 @@ def _bias_grid(tree, noise, bins):
     total_sd = hypot(error_sd, noise.shared_sd)
     shrinkage = (noise.shared_sd / total_sd)**2
     margin = 8 * (noise.shared_sd / total_sd) * error_sd
-    lower, upper = shrinkage * (mean - 1) - margin, shrinkage * mean + margin
+    lo, hi = bounds
+    lower, upper = shrinkage * (mean - hi) - margin, shrinkage * (mean - lo) + margin
     bias = (lower + (np.arange(bins) + .5) * ((upper - lower) / bins))[:, None]
     log_weight = -.5 * (bias / noise.shared_sd)**2
     return bias, np.exp(log_weight - log_weight.max())
 
 
 class _Fork:
-    def __init__(self, values, node, settings, *, conditional):
-        self.conditional = conditional
-        gap = values[:, None] - values
-        # Midpoint quadrature on [0, max] has a half cell at max.
-        self.quadrature = np.tril(np.ones_like(gap), -1) + .5 * np.eye(len(values))
-        self.quadrature /= len(values)
-        if conditional:
-            # The interval lengths cancel under conditional normalization.
-            self.quadrature /= values[:, None]
+    def __init__(self, axis, node, settings):
+        gap = axis[:, None] - axis
+        # A losing action integrates up to the winner, with a half cell at the tie.
+        self.quadrature = np.tril(np.ones_like(gap), -1) + .5 * np.eye(len(axis))
         self.gap = np.maximum(0., gap)
-        self.quadrature /= 1 - self.gap
         self.sd = settings.gap_sd
         logits = node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
         self.centers = settings.logit_gap_scale * np.asarray(logits)
@@ -61,10 +59,7 @@ class _Fork:
         prior_mass = np.zeros(combined.shape[1])
         for winner, _, kernels, messages in self.winners(child_weights):
             combined += child_weights[winner] * np.prod(messages, axis=0)
-            if self.conditional:
-                prior_mass += np.prod([kernel.sum(axis=1) for kernel in kernels], axis=0)
-        if not self.conditional:
-            return combined, 1.
+            prior_mass += np.prod([kernel.sum(axis=1) for kernel in kernels], axis=0)
         if np.any(prior_mass <= 0):
             raise FloatingPointError('grid inference could not normalize the conditional gap prior')
         return combined / prior_mass, prior_mass
@@ -89,6 +84,14 @@ class GridDistributions:
     values: tuple[float, ...]
     states: tuple[tuple[float, ...], ...]
     actions: tuple[tuple[tuple[float, ...], ...], ...]
+    log_odds: tuple[float, ...] | None = None
+
+    def state_median(self, node_id: int) -> float:
+        mass = np.asarray(self.states[node_id])
+        cdf_at_centers = np.cumsum(mass) - .5 * mass
+        if self.log_odds is not None:
+            return float(_probability(np.interp(.5, cdf_at_centers, self.log_odds)))
+        return float(np.interp(.5, cdf_at_centers, self.values))
 
 
 @dataclass(frozen=True)
@@ -106,31 +109,61 @@ def _summarize(values, weights, keep_distributions):
     return estimate, tuple(marginal.tolist()) if keep_distributions else ()
 
 
-def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 128,
+def infer_grid(tree: Tree, settings: Settings, *, value_bins: int = 257,
                bias_bins: int = 128) -> tuple[Estimate, ...]:
     """Return state moments in node ID order."""
     return infer_grid_posterior(tree, settings, value_bins=value_bins, bias_bins=bias_bins).states
 
 
-def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 128,
+def _log_odds_reading(evaluation):
+    if not 0 <= evaluation.value <= 1:
+        raise ValueError('expected an NN value in [0, 1]')
+    if evaluation.value_logit is not None:
+        return evaluation.value_logit
+    if evaluation.value in (0., 1.):
+        # Without the raw logit, an endpoint is only a finite, high-confidence reading.
+        return log(99.) if evaluation.value else -log(99.)
+    return log(evaluation.value) - log1p(-evaluation.value)
+
+
+def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 257,
                          bias_bins: int = 128, keep_distributions: bool = False) -> GridPosterior:
-    """Return state and action moments; refine the grid to assess numerical error."""
+    """Noise and gaps in log-odds; action averages and summaries in probability."""
     if value_bins < 2 or bias_bins < 2:
         raise ValueError('expected at least two bins per grid axis')
-    values = (np.arange(value_bins) + .5) / value_bins
-    bias, bias_weight = _bias_grid(tree, settings.noise, bias_bins)
-    shape = (len(bias), len(values))
-    first_fork = 0
-    # Only a chain of deterministic forced moves inherits the root fork prior.
-    while len(tree.nodes[first_fork].children) == len(tree.nodes[first_fork].actions) == 1:
-        first_fork = tree.nodes[first_fork].children[0]
+    if tree.nodes[0].evaluation is None:
+        raise ValueError('log-odds inference requires a root evaluation')
+    exact = [node.evaluation.value for node in tree.nodes if node.evaluation and node.evaluation.exact_terminal]
+    if exact:
+        if any(len(node.children) > 1 for node in tree.nodes):
+            raise ValueError('log-odds inference supports exact terminals only on forced chains')
+        value, = exact
+        states = (Estimate(value, 0.),) * len(tree.nodes)
+        actions = tuple((states[0],) if node.actions else () for node in tree.nodes)
+        distributions = GridDistributions((value,), ((1.,),) * len(states),
+                                          tuple(((1.,),) if row else () for row in actions))
+        return GridPosterior(states, actions, distributions if keep_distributions else None)
+    readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
+                if node.evaluation is not None}
+    center = readings[0]
+    radius = max(12., max(abs(reading - center) for reading in readings.values())
+                 + 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd))
+    axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
+    return _infer(tree, settings, readings, axis, (center - radius, center + radius), bias_bins,
+                  keep_distributions)
+
+
+def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions):
+    values = _probability(axis)
+    bias, bias_weight = _bias_grid(list(readings.values()), settings.noise, bias_bins, bounds)
+    shape = (len(bias), len(axis))
     up, likelihoods, normalizers, means = {}, {}, {}, {}
     action_up = {}
     for i in reversed(tree.order):
         node = tree.nodes[i]
         likelihood = 1.
-        if node.evaluation is not None:
-            residual = (node.evaluation.value - values - bias) / settings.noise.node_sd
+        if i in readings:
+            residual = (readings[i] - axis - bias) / settings.noise.node_sd
             log_weight = -.5 * residual**2
             likelihood = np.exp(log_weight - log_weight.max())
         likelihoods[i] = likelihood
@@ -140,12 +173,12 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 12
                 messages.append(up[action.outcomes[0][0]])
             else:
                 children, weights = zip(*action.outcomes)
-                mean = MeanBackup(weights, [up[c] for c in children])
+                mean = MeanBackup(weights, [up[c] for c in children], log_odds=axis)
                 means[i, j] = mean
                 messages.append(mean.upward)
         action_up[i] = messages
         if len(messages) > 1:
-            fork = _Fork(values, node, settings, conditional=i != first_fork)
+            fork = _Fork(axis, node, settings)
             mass, normalizers[i] = fork.upward(messages)
         else:
             mass = messages[0] if messages else np.ones(shape)
@@ -164,7 +197,7 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 12
         context = _rescale(outside * likelihoods[i] / normalizers.get(i, 1.))
         messages = (context,)
         if len(node.actions) > 1:
-            fork = _Fork(values, node, settings, conditional=i != first_fork)
+            fork = _Fork(axis, node, settings)
             messages = fork.downward(context, action_up[i])
         actions[i], action_mass[i] = zip(*(_summarize(values, prior * likelihood, keep_distributions)
                                            for prior, likelihood in zip(messages, action_up[i])))
@@ -174,5 +207,6 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 12
                 down[child] = _rescale(outcome_message)
     ids = range(len(states))
     distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
-                                       tuple(action_mass[i] for i in ids)) if keep_distributions else None)
+                                       tuple(action_mass[i] for i in ids), tuple(axis.tolist()))
+                     if keep_distributions else None)
     return GridPosterior(tuple(states[i] for i in ids), tuple(actions[i] for i in ids), distributions)
