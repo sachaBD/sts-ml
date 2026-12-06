@@ -91,6 +91,12 @@
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
   </div>
 
+  <section id="posterior">
+    <h2 id="posterior-title">Posterior grid</h2>
+    <p id="posterior-hint" class="hint" role="status"></p>
+    <svg id="posterior-plot" viewBox="0 0 280 108" role="img" hidden></svg>
+  </section>
+
   <section id="edit">
     <h2 id="edit-title"></h2>
     <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
@@ -100,11 +106,6 @@
       <div id="state-logit-fields"></div>
     </div>
     <div class="row"><button id="delete" class="danger">Delete subtree</button></div>
-  </section>
-
-  <section id="posterior" hidden>
-    <h2>Posterior value distribution</h2>
-    <svg id="posterior-plot" viewBox="0 0 280 108" role="img"></svg>
   </section>
 
   <section id="add">
@@ -280,8 +281,20 @@ function renderTree() {
 
 function renderPosterior() {
   const e = posteriorCurrent && estimates[selected];
-  $('posterior').hidden = !e?.mass?.length;
-  if ($('posterior').hidden) return;
+  const node = nodes[selected];
+  $('posterior-title').textContent = node ? `Posterior grid · ${node.action ? 'Action' : 'State'} #${selected}` : 'Posterior grid';
+  const plot = $('posterior-plot');
+  const hint = $('posterior-hint');
+  const hasGrid = !!e?.mass?.length && posteriorAxis?.length === e.mass.length;
+  plot.toggleAttribute('hidden', !hasGrid);
+  hint.hidden = hasGrid;
+  if (!hasGrid) {
+    if (!nodes[0]) hint.textContent = 'Add a root state to see its posterior grid.';
+    else if (!observed(0)) hint.textContent = 'Enter an NN value for the root to compute the grid.';
+    else if ($('status-text').classList.contains('busy')) hint.textContent = 'Computing the posterior grid…';
+    else hint.textContent = 'No posterior grid available. Check the status above.';
+    return;
+  }
   const x = 10, width = 260, top = 20, base = 86;
   const binWidth = width / e.mass.length;
   const peak = Math.max(...e.mass);
@@ -294,7 +307,6 @@ function renderPosterior() {
   const meanLogOdds = Math.log(e.mean) - Math.log1p(-e.mean);
   const mean = x + width * Math.min(1, Math.max(0, (meanLogOdds - lo) / (hi - lo)));
   const tick = q => fmt(1 / (1 + Math.exp(-(lo + q * (hi - lo)))));
-  const plot = $('posterior-plot');
   plot.setAttribute('aria-label', `Posterior on a log-odds axis, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
   plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
     + `<path class="mean" d="M${mean},${top}V${base}"/>`
