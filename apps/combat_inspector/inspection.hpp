@@ -34,7 +34,7 @@ Json root_json(const search::Gumbel::Graph&, int requests);
 // Stateful inspection session: keeps open searches alive between commands so scheduled Gumbel searches and
 // steered simulation waves share one graph, one public-board view cache, and one batched evaluator.
 // Commands (JSON objects with "op"):
-//   {"op": "open", "trees": [{"start", "moves", "search"?, "draw"?, "include_graph"?}]}
+//   {"op": "open", "trees": [{"state", "moves", "search"?, "draw"?, "include_graph"?}]}
 //       -> {"trees": [{"id", "steps", "over", "observation", "view", ...}]}
 //   {"op": "simulate", "picks": {"<id>": [[path_or_move, world, descend?], ...]}, "include_graph"?}
 //       -> {"roots": {"<id>": root}, ...}

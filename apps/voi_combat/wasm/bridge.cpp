@@ -10,9 +10,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* voi_json(const char* input) {
     static std::unique_ptr<voi_combat::Session> session;
     try {
         const auto command = Json::parse(input);
-        if (command.contains("start_json")) {
-            const auto start = Json::parse(command.at("start_json").get<std::string>());
-            auto next = std::make_unique<voi_combat::Session>(start,
+        if (command.contains("state_json")) {
+            const auto state = Json::parse(command.at("state_json").get<std::string>());
+            auto next = std::make_unique<voi_combat::Session>(state,
                 nn::encoding_from_name(command.at("encoding").get<std::string>()), [](const infra::Tokens& tokens) {
                     auto result = infra::web_predict({&tokens, 1}, nn::width);
                     return std::pair{std::move(result.front()), false};

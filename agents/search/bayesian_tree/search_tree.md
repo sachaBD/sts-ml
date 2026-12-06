@@ -1,4 +1,4 @@
-# Seach Tree
+# Search Tree
 
 State (s): All known game state to the player.
 

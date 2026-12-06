@@ -2,7 +2,7 @@
 #include "agents/combat/nn/network.hpp"
 #include "agents/combat/player/decision.hpp"
 #include "agents/combat/search/gumbel/gumbel.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "environments/combat/public.hpp"
 #include "environments/combat/state_codec.hpp"
 #include "infra/workers/actors.hpp"
@@ -92,7 +92,7 @@ public:
                    const nn::NetworkEvaluator& evaluator, Output& out)
         : index_{index},
           fight_id_{record.at("fight_id").get<std::string>()},
-          fight_{combat::start_battle(record.at("start")), record.at("start").at("seed").get<std::uint64_t>()},
+          fight_{combat::load_battle(record.at("state")), record.at("state").at("seed").get<std::uint64_t>()},
           cfg_{cfg},
           evaluator_{evaluator},
           out_{out} {}

@@ -30,8 +30,8 @@ async def search(bridge, root, raw_settings, operation, checkpoint, detail='full
             return root, dict(reply, terminal=root)
 
 
-def deck_start(start_json, deck, card_count):
-    start = json.loads(start_json)
+def deck_start(state_json, deck, card_count):
+    state = json.loads(state_json)
     if not isinstance(deck, list) or not 1 <= len(deck) <= 80:
         raise ValueError('Expected 1–80 cards')
     for card in deck:
@@ -39,7 +39,7 @@ def deck_start(start_json, deck, card_count):
                 or type(card.get('upgraded')) is not bool or type(card.get('misc')) is not int
                 or not 0 <= card['misc'] <= 32767):
             raise ValueError('Cards need a valid id, upgraded flag, and misc value')
-    if deck != start['deck']:
-        start['deck'] = deck
-        start['bottled'] = [-1, -1, -1]
-    return json.dumps(start)
+    if deck != state['draw']:
+        state['draw'] = deck
+        state['bottled'] = [-1, -1, -1]
+    return json.dumps(state)

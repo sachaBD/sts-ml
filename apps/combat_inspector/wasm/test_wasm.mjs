@@ -19,19 +19,19 @@ const call = async (cmd) => {
   return out;
 };
 
-const startJson = JSON.stringify({
+const stateJson = JSON.stringify({
   seed: 0, ascension: 0, act: 1, floor: 1, encounter: 2, cur_room: 4, last_room: 8, burning_elite_buff: -1,
   hp: 80, max_hp: 80, gold: 99,
   misc_rng: { counter: 0, seed0: 1, seed1: 2 }, potion_rng: { counter: 0, seed0: 3, seed1: 4 },
   potion_capacity: 2, potions: [1, 1], relics: [], bottled: [-1, -1, -1],
-  deck: [...Array(5).fill({ id: 321, upgraded: false, misc: 0 }),
+  draw: [...Array(5).fill({ id: 321, upgraded: false, misc: 0 }),
          ...Array(4).fill({ id: 104, upgraded: false, misc: 0 }),
          { id: 25, upgraded: false, misc: 0 }],
 }).replace('"seed":0', '"seed":9007199254740999');
 
 for (const encoding of ['entity', 'inventory_v1']) {
   assert.equal((await call({ op: 'init', encoding })).ok, true);
-  const { trees: [tree] } = await call({ op: 'open', trees: [{ start_json: startJson, moves: [], draw: 0 }] });
+  const { trees: [tree] } = await call({ op: 'open', trees: [{ state_json: stateJson, moves: [], draw: 0 }] });
   assert.equal(tree.over, false);
   const sim = await call({ op: 'simulate', picks: { [String(tree.id)]: [[[0], 0, false]] } });
   assert.equal(sim.roots[String(tree.id)].moves[0].visits, 1);

@@ -26,7 +26,7 @@ def record_decision(proc, root, price, budget, **selector_settings):
 
 
 def record_fight(proc, row, price, budget, **selector_settings):
-    start = row['start']
+    start = row['state']
     root = exchange(proc, start)
     decisions = []
     requests = 0

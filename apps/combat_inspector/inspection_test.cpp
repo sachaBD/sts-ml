@@ -24,7 +24,7 @@ Json fight(std::uint64_t seed = 7, int hp = 80) {
             {"misc_rng", {{"counter", 0}, {"seed0", seed ^ 1}, {"seed1", seed ^ 2}}},
             {"potion_rng", {{"counter", 0}, {"seed0", seed ^ 3}, {"seed1", seed ^ 4}}},
             {"potion_capacity", 2}, {"potions", {empty, empty}}, {"relics", Json::array()},
-            {"deck", std::move(deck)}, {"bottled", {-1, -1, -1}}};
+            {"draw", std::move(deck)}, {"bottled", {-1, -1, -1}}};
 }
 
 Predict evaluator(int* batches = nullptr) {
@@ -47,7 +47,7 @@ TEST(Inspection, GraphAttachesViewsAndEdgeDescriptionsToEveryNode) {
     Session session{nn::Encoding::inventory_v1, evaluator()};
     const auto opened = session.run({
         {"op", "open"},
-        {"trees", {{{"start", fight(31, /*hp=*/1)}, {"moves", Json::array()},
+        {"trees", {{{"state", fight(31, /*hp=*/1)}, {"moves", Json::array()},
                     {"search", {{"sims", 16}, {"particles", 2}, {"gumbel_scale", 0}, {"rollout_mix", 0}}},
                     {"include_graph", true}}}},
     });
@@ -67,7 +67,7 @@ TEST(Inspection, GraphAttachesViewsAndEdgeDescriptionsToEveryNode) {
 TEST(Inspection, RootWorldExpectimaxMatchesSingleWorldSearchQ) {
     Session session{nn::Encoding::inventory_v1, evaluator()};
     const auto opened = session.run({
-        {"op", "open"}, {"trees", {{{"start", fight(7)}, {"moves", Json::array()}, {"draw", 0}}}},
+        {"op", "open"}, {"trees", {{{"state", fight(7)}, {"moves", Json::array()}, {"draw", 0}}}},
     });
     const int id = opened.at("trees").at(0).at("id").get<int>();
     Json wave = Json::array();
@@ -83,7 +83,7 @@ TEST(Inspection, RootWorldExpectimaxMatchesSingleWorldSearchQ) {
 TEST(Inspection, StateReachingMatchesPerWorldQueries) {
     Session session{nn::Encoding::inventory_v1, evaluator()};
     const auto opened = session.run({
-        {"op", "open"}, {"trees", {{{"start", fight(19)}, {"moves", Json::array()}, {"draw", 0}}}},
+        {"op", "open"}, {"trees", {{{"state", fight(19)}, {"moves", Json::array()}, {"draw", 0}}}},
     });
     const int id = opened.at("trees").at(0).at("id").get<int>();
     session.run({{"op", "simulate"},
@@ -106,8 +106,8 @@ TEST(Inspection, SessionBatchesAcrossOpenTrees) {
     Session session{nn::Encoding::inventory_v1, evaluator(&batches)};
     const auto opened = session.run({
         {"op", "open"},
-        {"trees", Json::array({{{"start", fight(1)}, {"moves", Json::array()}, {"draw", 0}},
-                               {{"start", fight(2)}, {"moves", Json::array()}, {"draw", 0}}})},
+        {"trees", Json::array({{{"state", fight(1)}, {"moves", Json::array()}, {"draw", 0}},
+                               {{"state", fight(2)}, {"moves", Json::array()}, {"draw", 0}}})},
     });
     EXPECT_EQ(batches, 1);
     const int a = opened.at("trees").at(0).at("id").get<int>();

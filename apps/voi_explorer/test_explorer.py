@@ -9,7 +9,7 @@ from .session import Session
 class ExplorerTests(unittest.TestCase):
     def test_catalog_shows_starting_deck_only_when_start_matches(self):
         fight = dict(id='test', name='Champ', win=False, decisions=[])
-        start = dict(deck=[dict(id=25, upgraded=True), dict(id=25, upgraded=False)])
+        start = dict(draw=[dict(id=25, upgraded=True), dict(id=25, upgraded=False)])
         row, = catalog([fight], {'test': start})
         self.assertTrue(row['live'])
         self.assertEqual(row['deck'], ['Bash+', 'Bash'])

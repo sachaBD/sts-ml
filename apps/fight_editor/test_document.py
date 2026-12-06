@@ -23,6 +23,12 @@ class SaveContract(unittest.TestCase):
         Document.open(self.path).save(again)
         self.assertEqual(again.read_bytes(), self.path.read_bytes())
 
+    def test_open_rejects_legacy_start_rows(self):
+        legacy = self.dir / 'legacy.jsonl'
+        legacy.write_text(json.dumps({'fight_id': 'old', 'start': {}}) + '\n')
+        with self.assertRaises(ValueError):
+            Document.open(legacy)
+
     def test_save_refuses_unbuildable_starts_and_unasked_overwrites(self):
         before = self.path.read_bytes()
         doc = Document.open(self.path)

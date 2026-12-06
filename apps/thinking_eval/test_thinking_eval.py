@@ -24,7 +24,7 @@ from apps.thinking_eval.eval import (
 def _sample_fight(seed=7):
     return {
         'fight_id': f'test:boss:deck_{seed}:0',
-        'start': {
+        'state': {
             'seed': seed,
             'ascension': 20,
             'act': 2,
@@ -41,7 +41,7 @@ def _sample_fight(seed=7):
             'potion_capacity': 3,
             'potions': [1, 1, 1],
             'relics': [{'id': 21, 'data': 0}],
-            'deck': [
+            'draw': [
                 {'id': 15, 'upgraded': False, 'misc': 0},
                 {'id': 104, 'upgraded': False, 'misc': 0},
                 {'id': 104, 'upgraded': False, 'misc': 0},

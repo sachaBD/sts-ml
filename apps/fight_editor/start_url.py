@@ -46,12 +46,14 @@ def unruns(text):
 
 
 def to_query(row):
-    s = row['start']
+    s = row['state']
+    if s.get('turn') is not None:
+        return None
     fields = {k: NAMED[k][s[k]] for k in NAMED} | {k: str(s[k]) for k in NUMBERS}
     fields |= {k: f"{s[k]['counter']}.{s[k]['seed0']}.{s[k]['seed1']}" for k in RNGS if s[k] != rng_state(s['seed'])}
     fields['potions'] = ','.join(EMPTY if p == POTIONS.index('EMPTY_POTION_SLOT') else POTIONS[p] for p in s['potions'])
     fields['relics'] = ','.join(RELICS[r['id']] + (f":{r['data']}" if r['data'] else '') for r in s['relics'])
-    fields['deck'] = runs(card_token(c) for c in s['deck'])
+    fields['deck'] = runs(card_token(c) for c in s['draw'])
     if s['bottled'] != [-1, -1, -1]:
         fields['bottled'] = ','.join(map(str, s['bottled']))
     fields['fight_id'] = row['fight_id']
@@ -63,7 +65,7 @@ def from_query(query, base):
     fields = dict(item.split('=', 1) for item in query.split('&') if item)
     fields = {k: unquote(v) for k, v in fields.items()}
     row = copy.deepcopy(base)
-    s = row['start']
+    s = row['state']
     row['fight_id'] = fields.pop('fight_id', row['fight_id'])
     for k in NUMBERS:
         if k in fields:
@@ -81,7 +83,7 @@ def from_query(query, base):
         s['relics'] = [dict(id=RELICS.index(name), data=int(data or 0))
                        for name, _, data in (r.partition(':') for r in fields.pop('relics').split(',') if r)]
     if 'deck' in fields:
-        s['deck'] = [card(token) for token in unruns(fields.pop('deck'))]
+        s['draw'] = [card(token) for token in unruns(fields.pop('deck'))]
         s['bottled'] = [-1, -1, -1]
     if 'bottled' in fields:
         s['bottled'] = [int(b) for b in fields.pop('bottled').split(',')]

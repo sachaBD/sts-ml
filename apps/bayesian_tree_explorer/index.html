@@ -91,20 +91,24 @@
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
   </div>
 
+  <section id="posterior">
+    <h2 id="posterior-title">Posterior grid</h2>
+    <p id="posterior-hint" class="hint" role="status"></p>
+    <p id="posterior-world-sd" class="hint" hidden></p>
+    <button id="retry-inference" type="button" hidden>Retry inference</button>
+    <svg id="posterior-plot" viewBox="0 0 280 108" role="img" hidden></svg>
+  </section>
+
   <section id="edit">
     <h2 id="edit-title"></h2>
     <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
     <div class="row" id="edit-logit-row"><span>logit</span><input type="number" id="edit-logit" step="0.1"></div>
+    <div class="row" id="edit-sampled-row"><label><input id="edit-sampled" type="checkbox"> Sampled worlds</label></div>
     <div id="state-logits" hidden>
       <h2>Action logits</h2>
       <div id="state-logit-fields"></div>
     </div>
     <div class="row"><button id="delete" class="danger">Delete subtree</button></div>
-  </section>
-
-  <section id="posterior" hidden>
-    <h2>Posterior value distribution</h2>
-    <svg id="posterior-plot" viewBox="0 0 280 108" role="img"></svg>
   </section>
 
   <section id="add">
@@ -123,6 +127,7 @@
   <section>
     <details>
       <summary>Settings</summary>
+      <p class="hint">Noise and gap settings are shown in probability-point units at v = 0.5.</p>
       <div class="row"><span>shared_sd</span><input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></div>
       <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></div>
       <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></div>
@@ -131,6 +136,7 @@
     </details>
   </section>
 </aside>
+<!-- browser runtime -->
 <script>
 const DEFAULT_LOGIT = 1.0;
 const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
@@ -144,7 +150,7 @@ const parentState = n => nodes[n.parent]?.action ? nodes[n.parent].parent : n.pa
 
 // State cards carry observations, action cards carry policy logits.
 let nodes = {}, nextId = 0, selected = null;
-let estimates = {}, previous = {}, seq = 0, posteriorCurrent = false;
+let estimates = {}, previous = {}, seq = 0, posteriorCurrent = false, posteriorAxis = [];
 const undoStack = [];
 
 const snapshot = () => undoStack.push(JSON.stringify({nodes, nextId, selected}));
@@ -169,6 +175,7 @@ function loadUrl() {
 async function infer() {
   const mine = ++seq;
   posteriorCurrent = false;
+  $('retry-inference').hidden = true;
   syncUrl();
   if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
   const cards = Object.values(nodes);
@@ -181,6 +188,7 @@ async function infer() {
   const request = {
     nodes: order.map(id => ({value: nodes[id].value,
       actions: nodes[id].children.map(a => nodes[a].children.map(c => index[c])),
+      sampled: nodes[id].children.map(a => !!nodes[a].sampled),
       logits: observed(id) ? nodes[id].children.map(a => nodes[a].logit) : null})),
     settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
   };
@@ -188,12 +196,17 @@ async function infer() {
   $('tree').classList.add('busy-tree');
   render();
   let body;
-  try { body = await (await fetch('/infer', {method: 'POST', body: JSON.stringify(request)})).json(); }
-  catch (e) { body = {error: String(e)}; }
+  try { body = await browserInfer(request); }
+  catch (e) {
+    if (mine !== seq) return;
+    $('retry-inference').hidden = false;
+    body = {error: e.message || String(e)};
+  }
   if (mine !== seq) return;
   $('tree').classList.remove('busy-tree');
   if (body.estimates) {
     posteriorCurrent = true;
+    posteriorAxis = body.log_odds;
     previous = estimates;
     estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
     order.forEach((id, i) => nodes[id].children.forEach((a, j) => { estimates[a] = body.actions[i][j]; }));
@@ -240,8 +253,7 @@ function renderTree() {
   for (const id of ids) for (const c of nodes[id].children) {
     const x1 = X(id) + W / 2, y1 = Y(id) + cardHeight, x2 = X(c) + W / 2, y2 = Y(c), my = (y1 + y2) / 2;
     edges += `<path class="edge" d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}"/>`;
-    const label = nodes[id].action && nodes[id].children.length > 1 ? `1/${nodes[id].children.length}` :
-      (observed(id) && nodes[c].logit !== null ? `logit ${Number(nodes[c].logit.toPrecision(4))}` : '');
+    const label = observed(id) && nodes[c].logit !== null ? `logit ${Number(nodes[c].logit.toPrecision(4))}` : '';
     if (!label) continue;
     const cw = label.length * 6 + 12, cx = (x1 + x2) / 2;
     edges += `<g class="chip"><rect x="${cx - cw / 2}" y="${my - 10}" width="${cw}" height="20" rx="10"/>`
@@ -249,7 +261,7 @@ function renderTree() {
   }
   for (const id of ids) {
     const n = nodes[id], e = estimates[id], p = previous[id];
-    const label = n.action ? 'Action' : 'State';
+    const label = n.sampled ? 'Chance' : n.action ? 'Action' : 'State';
     const detail = n.action ? `${n.children.length} ${n.children.length === 1 ? 'particle' : 'particles'}` : n.value === null ? 'unobserved' : 'v ' + fmt(n.value, 2);
     let t = `<text x="14" y="22" class="id">${label} #${id}</text><text x="${W - 36}" y="22" class="v" text-anchor="end">${detail}</text>`;
     if (e) {
@@ -277,24 +289,57 @@ function renderTree() {
 
 function renderPosterior() {
   const e = posteriorCurrent && estimates[selected];
-  $('posterior').hidden = !e?.mass?.length;
-  if ($('posterior').hidden) return;
-  const x = 10, width = 260, top = 20, base = 86;
-  const binWidth = width / e.mass.length;
-  const peak = Math.max(...e.mass);
-  const bars = e.mass.map((mass, i) => {
-    const h = (base - top) * mass / peak;
-    return `M${x + i * binWidth},${base}v${-h}h${binWidth}v${h}z`;
-  }).join('');
-  const mean = x + e.mean * width;
+  const node = nodes[selected];
+  $('posterior-title').textContent = node ? `Posterior grid · ${node.action ? 'Action' : 'State'} #${selected}` : 'Posterior grid';
   const plot = $('posterior-plot');
-  plot.setAttribute('aria-label', `Posterior value from 0 to 1, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
+  const hint = $('posterior-hint');
+  const spread = $('posterior-world-sd');
+  spread.hidden = !Number.isFinite(e?.world_sd);
+  if (!spread.hidden) spread.textContent = `Estimated nonterminal world spread: ${fmt(e.world_sd, 2)} log-odds SD`;
+  const hasGrid = !!e?.mass?.length && posteriorAxis?.length === e.mass.length;
+  plot.toggleAttribute('hidden', !hasGrid);
+  hint.hidden = hasGrid;
+  if (!hasGrid) {
+    if (!nodes[0]) hint.textContent = 'Add a root state to see its posterior grid.';
+    else if (!observed(0)) hint.textContent = 'Enter an NN value for the root to compute the grid.';
+    else if ($('status-text').classList.contains('busy')) hint.textContent = 'Computing the posterior grid…';
+    else hint.textContent = 'No posterior grid available. Check the status above.';
+    return;
+  }
+  const x = 10, width = 260, top = 20, base = 86;
+  const step = posteriorAxis[1] - posteriorAxis[0];
+  const probability = theta => 1 / (1 + Math.exp(-theta));
+  const edges = [probability(posteriorAxis[0] - step / 2), ...posteriorAxis.map(t => probability(t + step / 2))];
+  let first = 0, last = e.mass.length - 1;
+  let tail = 0;
+  while (first < last && (tail += e.mass[first]) < .001) first++;
+  tail = 0;
+  while (last > first && (tail += e.mass[last]) < .001) last--;
+  let lo = Math.min(edges[first], e.mean), hi = Math.max(edges[last + 1], e.mean);
+  if (hi - lo < Number.EPSILON) {
+    lo = Math.max(0, e.mean - .000001);
+    hi = Math.min(1, e.mean + .000001);
+  }
+  const toX = p => x + width * (p - lo) / (hi - lo);
+  const density = e.mass.slice(first, last + 1).map((mass, i) => {
+    const binWidth = edges[first + i + 1] - edges[first + i];
+    return binWidth > 0 ? mass / binWidth : 0;
+  });
+  const peak = Math.max(...density);
+  const bars = peak ? density.map((d, i) => {
+    const left = edges[first + i], right = edges[first + i + 1], h = (base - top) * d / peak;
+    return `M${toX(left)},${base}v${-h}h${toX(right) - toX(left)}v${h}z`;
+  }).join('') : '';
+  const mean = toX(e.mean);
+  const digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(hi - lo)) + 1));
+  const tick = q => fmt(lo + q * (hi - lo), digits);
+  plot.setAttribute('aria-label', `Posterior density on a linear win-probability axis, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
   plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
     + `<path class="mean" d="M${mean},${top}V${base}"/>`
-    + `<text x="${x}" y="12">Peak ${fmt(100 * peak, 1)}% per bin</text>`
+    + `<text x="${x}" y="12">Probability density</text>`
     + `<text x="${x + width}" y="12" text-anchor="end">μ ${fmt(e.mean)} · σ ${fmt(e.sd)}</text>`
-    + `<text x="${x}" y="101">0</text><text x="${x + width / 2}" y="101" text-anchor="middle">0.5</text>`
-    + `<text x="${x + width}" y="101" text-anchor="end">1</text>`;
+    + `<text x="${x}" y="101">${tick(0)}</text><text x="${x + width / 2}" y="101" text-anchor="middle">${tick(.5)}</text>`
+    + `<text x="${x + width}" y="101" text-anchor="end">${tick(1)}</text>`;
 }
 
 function renderPanel() {
@@ -308,6 +353,9 @@ function renderPanel() {
     $('edit-range').disabled = n.value === null;
     $('edit-logit-row').hidden = !n.action || !observed(n.parent);
     $('edit-logit').value = n.logit ?? '';
+    $('edit-sampled-row').hidden = !n.action;
+    $('edit-sampled').checked = !!n.sampled;
+    $('edit-sampled').disabled = n.children.length > 1;
     $('state-logits').hidden = !!n.action || !n.children.length;
     if (!$('state-logits').hidden) {
       $('state-logit-fields').innerHTML = observed(selected) ? n.children.map(id =>
@@ -345,7 +393,7 @@ function serializeTree() {
   const lines = [];
   if (0 in nodes) (function walk(id, depth) {
     const n = nodes[id];
-    const fields = n.action ? 'action' + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
+    const fields = n.action ? (n.sampled ? 'action=chance' : 'action') + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
     lines.push('  '.repeat(depth) + fields);
     n.children.forEach(c => walk(c, depth + 1));
   })(0, 0);
@@ -377,7 +425,7 @@ function deserialize(text) {
     for (const pair of [head, ...rest]) {
       const [k, x] = pair.split('=');
       if (k === 'v' && x === '?') { fields.v = null; continue; }
-      if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; continue; }
+      if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; fields.sampled = x === 'chance'; continue; }
       if (!['v', 'logit'].includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad field ${pair}`);
       fields[k] = parseFloat(x);
     }
@@ -388,7 +436,7 @@ function deserialize(text) {
     const addAction = () => {
       if (parent === null || parsed[parent].action || 'v' in fields && fields.action) fail('action must be under a state');
       if ((parsed[parent].value !== null) !== ('logit' in fields)) fail('an action needs a logit only under an observed state');
-      return append(parsed, count++, parent, {action: true, logit: fields.logit ?? null});
+      return append(parsed, count++, parent, {action: true, sampled: !!fields.sampled, logit: fields.logit ?? null});
     };
     if (fields.action) {
       stack.push({indent, id: addAction()});
@@ -402,6 +450,7 @@ function deserialize(text) {
   });
   for (const n of Object.values(parsed)) {
     if (n.action && !n.children.length) throw new Error(`action #${n.id} needs at least one particle`);
+    if (n.action && n.children.length > 1) n.sampled = true;
   }
   return {parsed, settings, count};
 }
@@ -420,6 +469,7 @@ function addNode() {
   if (parent !== null && !nodes[parent].action) {
     appendAction(parent, observed(parent) ? parseFloat($('add-logit').value) : null, value);
   } else {
+    if (parent !== null) nodes[parent].sampled = true;
     const id = append(nodes, nextId++, parent, {value});
     if (parent === null) selected = id;
   }
@@ -505,6 +555,7 @@ $('tree').addEventListener('click', ev => {
     if (observed(id)) $('edit-logit').focus();
   } else if (ev.target.closest('.add-particle')) {
     snapshot();
+    nodes[id].sampled = true;
     selected = append(nodes, nextId++, id, {value: null});
     infer();
     $('edit-value').focus();
@@ -516,6 +567,7 @@ $('tree').addEventListener('click', ev => {
 $('add-logit').oninput = $('add-value').oninput = validateAdd;
 for (const id of ['add-logit', 'add-value']) $(id).onkeydown = ev => { if (ev.key === 'Enter') addNode(); };
 $('add-button').onclick = addNode;
+$('retry-inference').onclick = infer;
 
 function setField(field, x, id = selected) {
   if (field === 'value' ? x === undefined : !Number.isFinite(x)) { renderPanel(); return; }
@@ -531,6 +583,11 @@ function setField(field, x, id = selected) {
 $('edit-value').onchange = ev => setField('value', readValue(ev.target.value));
 $('edit-range').oninput = ev => { $('edit-value').value = ev.target.value; };
 $('edit-range').onchange = ev => setField('value', parseFloat(ev.target.value));
+$('edit-sampled').onchange = ev => {
+  snapshot();
+  nodes[selected].sampled = ev.target.checked;
+  infer();
+};
 $('edit-logit').onchange = ev => setField('logit', parseFloat(ev.target.value));
 $('state-logit-fields').onchange = ev => setField('logit', parseFloat(ev.target.value), Number(ev.target.dataset.action));
 

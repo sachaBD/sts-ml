@@ -73,7 +73,7 @@ def main():
         write_json(target / 'model.json', manifest)
         models.append(dict(url=f'./models/{i}/model.json', name=f'{source.name} ({manifest["encoding"]})'))
     write_json(out / 'site.json', dict(models=models, cards=CARDS,
-        fights=[dict(name=row['fight_id'], start_json=json.dumps(row['start'])) for row in starts]))
+        fights=[dict(name=row['fight_id'], state_json=json.dumps(row['state'])) for row in starts]))
     with ZipFile(out / 'search.zip', 'w', ZIP_DEFLATED) as archive:
         for directory, files in (
             ('agents/combat/search/voi', ('table.py', 'scorer.py', 'tree.py', 'priors.py')),
