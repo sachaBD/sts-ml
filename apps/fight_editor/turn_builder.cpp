@@ -1,9 +1,10 @@
-// A player turn built on a fight start: one JSON request per stdin line, {"start", "turn"?}, answered on one stdout
-// line with {"turn", "view", "intents": [[MOVE, ...] per monster], "statuses": {"player", "monster"}} or {"error"}.
-// Without "turn", the turn is the fight's first, as drawn; with it, that turn's fields replace the drawn ones
-// (environments/combat/turn_state.hpp).
+// Evaluates a unified CombatState (environments/combat/combat_state.hpp): one JSON request per stdin line,
+// {"state": <CombatState>}, answered on one stdout line with
+// {"state": <live CombatState>, "view", "intents": [[MOVE, ...] per monster], "statuses": {"player", "monster"}}
+// or {"error"}. When input state.turn is null (pre-combat), load_battle draws turn 0; when turn >= 0, it builds and
+// normalizes that exact turn.
 #include "agents/combat/player/decision.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "environments/combat/turn_state.hpp"
 #include "environments/combat/view.hpp"
 #include "constants/MonsterStatusEffects.h"
@@ -16,7 +17,6 @@ namespace {
 using Json = nlohmann::json;
 using namespace stsrl;
 
-// The status names a turn may set.
 Json statuses() {
     Json player = Json::array(), monster = Json::array();
     for (int i = 1; i < static_cast<int>(::PlayerStatus::THE_BOMB); ++i) player.push_back(playerStatusEnumStrings[i]);
@@ -25,13 +25,12 @@ Json statuses() {
 }
 
 Json build(const Json& request) {
-    const auto& start = request.at("start");
-    const player::Fight fight{combat::start_battle(start), start.at("seed").get<std::uint64_t>()};
-    auto battle = fight.state();
-    if (request.contains("turn")) combat::set_turn(battle, request.at("turn"));
+    const auto& state = request.at("state");
+    const player::Fight fight{combat::load_battle(state), state.at("seed").get<std::uint64_t>()};
+    const auto& battle = fight.state();
     Json intents = Json::array();
     for (int i = 0; i < battle.monsters.monsterCount; ++i) intents.push_back(combat::monster_moves(battle.monsters.arr[i]));
-    return {{"turn", combat::turn_json(battle)}, {"view", combat::view(battle)}, {"intents", intents},
+    return {{"state", combat::state_json(battle, state)}, {"view", combat::view(battle)}, {"intents", intents},
             {"statuses", statuses()}};
 }
 }  // namespace
