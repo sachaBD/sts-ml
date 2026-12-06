@@ -15,7 +15,7 @@ import onnx
 from sts_lightspeed.enums import ENCOUNTERS
 
 from agents.combat.nn.web_model import web_manifest
-from apps.bayesian_tree_explorer.server import run_inference
+from apps.bayesian_tree_explorer.infer import run_inference
 from apps.fight_editor.server import listing
 
 HERE = Path(__file__).resolve().parent
@@ -50,10 +50,10 @@ def combat_models(runs):
 
 
 def fights(path):
-    """A fights file's rows: each start as JSON text (its 64-bit seeds stay exact) and its turn, if one was built."""
+    """A fights file's rows: each CombatState as JSON text (its 64-bit seeds stay exact) and whether it is a live turn."""
     rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
-    return [dict(fight_id=row['fight_id'], encounter=ENCOUNTERS[row['start']['encounter']],
-                 start_json=json.dumps(row['start']), turn=row.get('turn')) for row in rows]
+    return [dict(fight_id=row['fight_id'], encounter=ENCOUNTERS[row['state']['encounter']],
+                 state_json=json.dumps(row['state']), live=row['state'].get('turn') is not None) for row in rows]
 
 
 def inside(base, relative):

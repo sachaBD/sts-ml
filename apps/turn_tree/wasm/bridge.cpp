@@ -1,16 +1,15 @@
 // Browser/WASM turn tree: states built from a fight's turn, stepped by the simulator, valued by the network.
 // turn_tree_json takes one JSON command and returns one JSON reply ({"error"} on failure):
 //   {"op": "init", "encoding"}                    -> {"ok"}
-//   {"op": "open", "start_json", "turn"?}         -> node 0: the fight's first turn, or `turn` set on it
+//   {"op": "open", "state_json"}                  -> node 0: the fight's CombatState (pre-combat or live turn)
 //   {"op": "step", "node", "bits", "world"}       -> a new node: `bits` played from `node` in world `world`
 // A node is {"id", "view", "observation", "over", "won", "value", "logits"}; logits follow view.legal. World 0 is the
 // node's own state; world w > 0 is the w-th state drawn consistent with what the node shows (environments/combat/
 // public.hpp), seeded by its observation, so the same tree replays to the same states.
 #include "agents/combat/nn/tokens.hpp"
 #include "agents/combat/player/decision.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "environments/combat/public.hpp"
-#include "environments/combat/turn_state.hpp"
 #include "environments/combat/view.hpp"
 #include "infra/inference/web/predict.hpp"
 #include <emscripten.h>
@@ -28,11 +27,9 @@ class Tree {
 public:
     explicit Tree(nn::Encoding encoding) : encoding_{encoding} {}
 
-    Json open(const Json& start, const Json* turn) {
-        const player::Fight fight{combat::start_battle(start), start.at("seed").get<std::uint64_t>()};
-        auto battle = fight.state();
-        if (turn) combat::set_turn(battle, *turn);
-        states_.assign({battle});
+    Json open(const Json& state) {
+        const player::Fight fight{combat::load_battle(state), state.at("seed").get<std::uint64_t>()};
+        states_.assign({fight.state()});
         return node(0);
     }
 
@@ -84,9 +81,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* turn_tree_json(const char* input) {
         } else if (!tree) {
             throw std::logic_error{"send op \"init\" first"};
         } else if (op == "open") {
-            // Starts are parsed only here: JavaScript numbers cannot hold their 64-bit RNG states.
-            const auto start = Json::parse(command.at("start_json").get<std::string>());
-            response = tree->open(start, command.contains("turn") ? &command.at("turn") : nullptr).dump();
+            // States are parsed only here: JavaScript numbers cannot hold their 64-bit RNG states.
+            response = tree->open(Json::parse(command.at("state_json").get<std::string>())).dump();
         } else if (op == "step") {
             response = tree->step(command.at("node").get<std::size_t>(), command.at("bits").get<std::uint32_t>(),
                                   command.at("world").get<int>()).dump();

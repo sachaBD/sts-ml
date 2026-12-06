@@ -15,26 +15,29 @@ const call = async (cmd) => {
   return out;
 };
 
-const startJson = JSON.stringify({
+const base = {
   seed: 0, ascension: 0, act: 1, floor: 1, encounter: 2, cur_room: 4, last_room: 8, burning_elite_buff: -1,
   hp: 80, max_hp: 80, gold: 99,
   misc_rng: { counter: 0, seed0: 1, seed1: 2 }, potion_rng: { counter: 0, seed0: 3, seed1: 4 },
   potion_capacity: 2, potions: [1, 1], relics: [], bottled: [-1, -1, -1],
-  deck: [...Array(5).fill({ id: 321, upgraded: false, misc: 0 }),
+  draw: [...Array(5).fill({ id: 321, upgraded: false, misc: 0 }),
          ...Array(4).fill({ id: 104, upgraded: false, misc: 0 }),
          { id: 25, upgraded: false, misc: 0 }],
-}).replace('"seed":0', '"seed":9007199254740999');
+};
+const withSeed = obj => JSON.stringify(obj).replace('"seed":0', '"seed":9007199254740999');
 
 await call({ op: 'init', encoding: 'inventory_v1' });
 
-const root = await call({ op: 'open', start_json: startJson });
+const root = await call({ op: 'open', state_json: withSeed(base) });
 assert.equal(root.value, 0.25);
 assert.equal(root.logits.length, root.view.legal.length);
 
-const set = await call({ op: 'open', start_json: startJson,
-  turn: { turn: 0, player: { hp: 33, max_hp: 80, block: 0, energy: 3, statuses: {} },
-          hand: [{ id: 25, upgraded: false }], draw: [{ id: 321, upgraded: false }], discard: [], exhaust: [],
-          monsters: root.view.monsters.map(m => ({ hp: m.hp, max_hp: m.max_hp, block: 0, intent: m.intent, statuses: {} })) } });
+const live = {
+  ...base, turn: 0, hp: 33, max_hp: 80, block: 0, energy: 3, statuses: {},
+  hand: [{ id: 25, upgraded: false }], draw: [{ id: 321, upgraded: false }], discard: [], exhaust: [],
+  monsters: root.view.monsters.map(m => ({ hp: m.hp, max_hp: m.max_hp, block: 0, intent: m.intent, statuses: {} })),
+};
+const set = await call({ op: 'open', state_json: withSeed(live) });
 assert.equal(set.view.player.hp, 33);
 
 const end = set.view.legal.find(m => m.type === 'end_turn').bits;

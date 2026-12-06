@@ -197,7 +197,7 @@ const sim = command => rpc({op: 'call', command});
 
 // ---- tree ----
 // State cards hold a simulator state (by its WASM id); action cards a move, with one state card per world played.
-let fightRows = [], modelLoaded = false, nodes = [], selected = 0, estimates = {}, busy = 0;
+let fightRows = [], modelLoaded = false, nodes = [], selected = 0, estimates = {}, posteriorAxis = [], busy = 0;
 const states = () => nodes.filter(n => n && n.kind === 'state');
 
 function addState(result, parent, world) {
@@ -235,8 +235,10 @@ async function rebuild(steps = recipe()) {
   const row = fightRows[+$('fight').value];
   if (!row || !modelLoaded) return;
   await work('building tree…', async () => {
-    const root = await sim({op: 'open', start_json: row.start_json, ...(row.turn ? {turn: row.turn} : {})});
+    const root = await sim({op: 'open', state_json: row.state_json});
     nodes = [];
+    estimates = {};
+    posteriorAxis = [];
     addState(root, null);
     const built = [nodes[0]];
     for (const [parent, bits, world] of steps) built.push(await expand(built[parent].id, bits, world));
@@ -285,8 +287,12 @@ async function backup() {
   if (!order.length) return;
   const index = new Map(order.map((s, i) => [s.id, i]));
   const request = {
-    nodes: order.map(s => ({value: s.value, actions: s.children.map(a => nodes[a].children.map(c => index.get(c))),
-                            logits: s.children.map(a => s.logits[nodes[a].index])})),
+    nodes: order.map(s => ({
+      value: s.value,
+      exact_terminal: Boolean(s.over && s.parent != null && nodes[s.parent].children.length > 1),
+      actions: s.children.map(a => nodes[a].children.map(c => index.get(c))),
+      logits: s.children.map(a => s.logits[nodes[a].index]),
+    })),
     settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
   };
   let body;
@@ -300,6 +306,7 @@ async function backup() {
   }
   if (mine !== backupSeq) return;
   estimates = {};
+  posteriorAxis = body.log_odds ?? [];
   order.forEach((s, i) => {
     estimates[s.id] = body.estimates[i];
     s.children.forEach((a, j) => { estimates[a] = body.actions[i][j]; });
@@ -403,26 +410,50 @@ function posterior(node) {
     h('span', {style: 'text-transform:none'}, e ? `μ ${fmt(e.mean, 3)} · σ ${fmt(e.sd, 3)}` : ''));
   const section = h('section', {id: 'posterior', class: posteriorOpen ? 'open' : ''}, title);
   if (!posteriorOpen) return section;
-  if (!e?.mass?.length) {
-    section.append(h('div', {class: 'muted'}, 'no posterior yet'));
+  if (Number.isFinite(e?.world_sd)) {
+    section.append(h('div', {class: 'muted', style: 'margin-top:4px'},
+      `Estimated nonterminal world spread: ${fmt(e.world_sd, 2)} log-odds SD`));
+  }
+  if (!e?.mass?.length || posteriorAxis.length !== e.mass.length) {
+    section.append(h('div', {class: 'muted'}, node.over && e ? 'exact terminal' : 'no posterior yet'));
     return section;
   }
-  const x = 10, width = 310, top = 20, base = 86, bin = width / e.mass.length, peak = Math.max(...e.mass);
-  const bars = e.mass.map((mass, i) => {
-    const height = (base - top) * mass / peak;
-    return `M${x + i * bin},${base}v${-height}h${bin}v${height}z`;
-  }).join('');
-  const at = value => x + Math.min(1, Math.max(0, value)) * width;
-  const sample = node.kind === 'state' ? `<path class="sample" d="M${at(node.value) - 4},${base + 1} l8,0 l-4,6 z"/>` : '';
+  const x = 10, width = 310, top = 20, base = 86;
+  const step = posteriorAxis[1] - posteriorAxis[0];
+  const probability = theta => 1 / (1 + Math.exp(-theta));
+  const edges = [probability(posteriorAxis[0] - step / 2), ...posteriorAxis.map(t => probability(t + step / 2))];
+  let first = 0, last = e.mass.length - 1, tail = 0;
+  while (first < last && (tail += e.mass[first]) < .001) first++;
+  tail = 0;
+  while (last > first && (tail += e.mass[last]) < .001) last--;
+  let lo = Math.min(edges[first], e.mean), hi = Math.max(edges[last + 1], e.mean);
+  if (hi - lo < Number.EPSILON) {
+    lo = Math.max(0, e.mean - .000001);
+    hi = Math.min(1, e.mean + .000001);
+  }
+  const toX = p => x + width * (p - lo) / (hi - lo);
+  const density = e.mass.slice(first, last + 1).map((mass, i) => {
+    const binWidth = edges[first + i + 1] - edges[first + i];
+    return binWidth > 0 ? mass / binWidth : 0;
+  });
+  const peak = Math.max(...density);
+  const bars = peak ? density.map((d, i) => {
+    const left = edges[first + i], right = edges[first + i + 1], height = (base - top) * d / peak;
+    return `M${toX(left)},${base}v${-height}h${toX(right) - toX(left)}v${height}z`;
+  }).join('') : '';
+  const sample = node.kind === 'state' && node.value >= lo && node.value <= hi
+    ? `<path class="sample" d="M${toX(node.value) - 4},${base + 1} l8,0 l-4,6 z"/>` : '';
+  const digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(hi - lo)) + 1));
+  const tick = q => fmt(lo + q * (hi - lo), digits);
   const plot = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   plot.id = 'posterior-plot';
   plot.setAttribute('viewBox', `0 0 ${width + 2 * x} 110`);
   plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
-    + `<path class="mean" d="M${at(e.mean)},${top}V${base}"/>${sample}`
-    + `<text x="${x}" y="12">peak ${fmt(100 * peak, 1)}% per bin</text>`
+    + `<path class="mean" d="M${toX(e.mean)},${top}V${base}"/>${sample}`
+    + `<text x="${x}" y="12">Probability density</text>`
     + `<text x="${x + width}" y="12" text-anchor="end">${node.kind === 'state' ? `▼ v ${fmt(node.value, 3)}` : ''}</text>`
-    + `<text x="${x}" y="104">0</text><text x="${x + width / 2}" y="104" text-anchor="middle">0.5</text>`
-    + `<text x="${x + width}" y="104" text-anchor="end">1</text>`;
+    + `<text x="${x}" y="104">${tick(0)}</text><text x="${x + width / 2}" y="104" text-anchor="middle">${tick(.5)}</text>`
+    + `<text x="${x + width}" y="104" text-anchor="end">${tick(1)}</text>`;
   section.append(plot);
   return section;
 }
@@ -501,8 +532,8 @@ async function loadFights(path, fightId) {
     fightRows = await get(`/api/fights?path=${encodeURIComponent(path)}`);
     $('fights-path').value = path;
     $('fight').replaceChildren(...fightRows.map((f, i) => h('option', {value: i, selected: f.fight_id === fightId},
-      `${f.turn ? '● ' : ''}${f.fight_id} — ${pretty(f.encounter)}`)));
-    if (fightId == null) $('fight').value = Math.max(0, fightRows.findIndex(f => f.turn));
+      `${f.live ? '● ' : ''}${f.fight_id} — ${pretty(f.encounter)}`)));
+    if (fightId == null) $('fight').value = Math.max(0, fightRows.findIndex(f => f.live));
   });
 }
 
