@@ -17,18 +17,20 @@ logit(v) = theta + b + n
 independent Gaussian error `n`. The root prior is flat in `theta`, so
 the root needs an evaluation.
 
-A deterministic action keeps its state's `b`. Each sampled world of a
-chance action draws its own:
+Each successor draws its own `b`, correlated with its state's:
 
 ```
-b_world = rho * b_state + eta,    eta ~ N(0, (1 - rho^2) * shared_sd^2)
+b_successor = rho * b_state + eta,    eta ~ N(0, (1 - rho^2) * shared_sd^2)
 ```
 
-`rho` is `chance_correlation`. Every `b` keeps SD `shared_sd`. Worlds of
-the same action are `rho^2`-correlated with each other. With `rho = 1`
-the whole tree shares one `b`; with `rho = 0` each world's subtree has
-an independent one. In StS, turn ends are chance actions, so this lets
-evaluator error fade across turns.
+`rho` is `chance_correlation` for each sampled world of a chance action
+and `deterministic_correlation` for a deterministic successor. Every `b`
+keeps SD `shared_sd`, and two states' errors correlate by the product of
+the `rho`s on the path between them. With both at `1` the whole tree
+shares one `b`. In StS, turn ends are chance actions, so
+`chance_correlation` lets evaluator error fade across turns. A lower
+`deterministic_correlation` gives siblings at a deterministic fork
+partly independent errors, which makes their comparison noisier.
 
 At a decision state, take the max over the true action values. Log-odds
 preserves their order. The winning action inherits the state's value;
