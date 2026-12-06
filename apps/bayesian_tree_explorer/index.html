@@ -131,6 +131,7 @@
     </details>
   </section>
 </aside>
+<!-- browser runtime -->
 <script>
 const DEFAULT_LOGIT = 1.0;
 const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
@@ -188,7 +189,7 @@ async function infer() {
   $('tree').classList.add('busy-tree');
   render();
   let body;
-  try { body = await (await fetch('/infer', {method: 'POST', body: JSON.stringify(request)})).json(); }
+  try { body = await browserInfer(request); }
   catch (e) { body = {error: String(e)}; }
   if (mine !== seq) return;
   $('tree').classList.remove('busy-tree');

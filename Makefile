@@ -42,3 +42,19 @@ voi-wasm: ## Compile the VOI combat session to browser WASM
 	@cmake_bin=$$(command -v cmake); \
 	emcmake "$$cmake_bin" -S apps/voi_combat/wasm -B "$(VOI_WASM_BUILD_DIR)" -DCMAKE_BUILD_TYPE=Release -DSTS_LIGHTSPEED_DIR="$(LIGHTSPEED)" && \
 	"$$cmake_bin" --build "$(VOI_WASM_BUILD_DIR)" --parallel 4
+
+BAYESIAN_TREE_WEB_DIR ?= build/bayesian-tree-web
+ADDR ?= 127.0.0.1:8008
+PYODIDE_DIR ?= build/voi-wasm/pyodide
+PYTHON ?= .venv/bin/python
+.PHONY: bayesian-tree-web
+bayesian-tree-web: ## Rebuild and serve the static Bayesian tree explorer (ADDR=ip:port)
+	@addr="$(ADDR)"; host="$${addr%:*}"; port="$${addr##*:}"; \
+	test -n "$$host" && test "$$host" != "$$addr" && test -n "$$port" || { echo 'Usage: make bayesian-tree-web ADDR=ip:port'; exit 2; }; \
+	rm -rf "$(BAYESIAN_TREE_WEB_DIR)"; \
+	if [ -n "$(PYODIDE_DIR)" ] && [ -d "$(PYODIDE_DIR)" ]; then \
+		"$(PYTHON)" -m apps.bayesian_tree_explorer.package_web --out "$(BAYESIAN_TREE_WEB_DIR)" --pyodide "$(PYODIDE_DIR)"; \
+	else \
+		"$(PYTHON)" -m apps.bayesian_tree_explorer.package_web --out "$(BAYESIAN_TREE_WEB_DIR)"; \
+	fi && \
+	"$(PYTHON)" -m apps.voi_explorer.serve_web "$(BAYESIAN_TREE_WEB_DIR)" --host "$$host" --port "$$port"
