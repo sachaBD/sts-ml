@@ -10,6 +10,8 @@ import numpy as np
 class Evaluation:
     value: float
     logits: tuple[float, ...] = ()
+    value_logit: float | None = None
+    exact_terminal: bool = False
 
 
 @dataclass(frozen=True, init=False)
@@ -64,6 +66,11 @@ class Tree:
                 value, logits = node.evaluation.value, node.evaluation.logits
                 if len(logits) != len(node.actions) or not all(map(isfinite, (value, *logits))):
                     raise ValueError('expected a finite value and one finite logit per action')
+                reading = node.evaluation.value_logit
+                if reading is not None and not isfinite(reading):
+                    raise ValueError('expected a finite value logit')
+                if node.evaluation.exact_terminal and (node.actions or value not in (0., 1.) or reading is not None):
+                    raise ValueError('an exact terminal must be a win or loss with no actions or value logit')
             for child in node.children:
                 if not 0 <= child < len(self.nodes) or child in seen:
                     raise ValueError('expected a tree without cycles or shared children')
@@ -131,6 +138,8 @@ def backup_values(tree: Tree, leaf_values):
 
 def log_likelihood(tree: Tree, leaf_values, noise: Noise):
     """Log likelihood of the observed values with the shared Gaussian offset integrated out."""
+    if any(node.evaluation and node.evaluation.exact_terminal for node in tree.nodes):
+        raise ValueError('the probability-space likelihood does not support exact terminals')
     values = backup_values(tree, leaf_values)
     observed = [(i, node.evaluation.value) for i, node in enumerate(tree.nodes) if node.evaluation is not None]
     if not observed:

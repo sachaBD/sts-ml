@@ -152,3 +152,23 @@ xhat_0 = (integral integral max(x_1, x_2) * w dx_1 dx_2) / Z ≈ 0.748
 xhat_1 = (integral integral x_1 * w dx_1 dx_2) / Z          ≈ 0.579
 xhat_2 = (integral integral x_2 * w dx_1 dx_2) / Z          ≈ 0.746
 ```
+
+## Log-odds backup
+
+The probability-space model gives a lone reading of `1.0` a mean of
+`0.887` with both noise SDs at `0.10`. The likelihood peaks at `1`,
+but the value cannot be above `1`. No search evidence caused that change.
+
+Instead, let `theta = logit(x)` and use `logit(v) = theta + b + n` at
+all depths. The root prior is flat in `theta`, so the root needs a
+reading. At a fork, the winning child inherits the parent's value;
+the other children have nonnegative log-odds gaps below it. Normalize
+the gap prior at each parent value so unevaluated actions do not add
+evidence about the parent's value. Max backup is unchanged: logit
+preserves the ordering of values.
+
+A lone interior reading is the posterior median. We still report the
+mean and SD in win probability, where the mean need not equal the
+median. Use the raw NN value logit when available. With only a rounded
+`0` or `1`, use the finite reading for `0.01` or `0.99`, respectively.
+An explicitly known win or loss is exact, not an NN reading.
