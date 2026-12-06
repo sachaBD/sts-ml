@@ -9,15 +9,16 @@ from agents.search.voi.bayesian_max_backup import ActionNode, Evaluation, Node, 
 
 def run_inference(request):
     def state(n):
-        evaluation = None if n['value'] is None else Evaluation(float(n['value']), tuple(map(float, n['logits'])))
+        evaluation = None if n['value'] is None else Evaluation(float(n['value']), tuple(map(float, n['logits'])),
+                                                             exact_terminal=n.get('exact_terminal', False))
         if 'actions' not in n:
             return Node(tuple(n['children']), evaluation)
-        actions = []
-        for outcomes in n['actions']:
-            if not outcomes:
-                raise ValueError('an action needs at least one outcome')
-            actions.append(ActionNode(outcomes=tuple((child, 1 / len(outcomes)) for child in outcomes)))
-        return Node(evaluation=evaluation, actions=tuple(actions))
+        children = n['actions']
+        sampled = n.get('sampled', [len(outcomes) > 1 for outcomes in children])
+        if len(sampled) != len(children):
+            raise ValueError('expected one sampled flag per action')
+        return Node(evaluation=evaluation, actions=tuple(ActionNode(*outcomes, sampled=flag)
+                                                        for outcomes, flag in zip(children, sampled)))
 
     tree = Tree(tuple(map(state, request['nodes'])))
     s = request['settings']

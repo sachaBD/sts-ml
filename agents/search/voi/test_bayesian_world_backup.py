@@ -1,0 +1,74 @@
+import unittest
+
+import numpy as np
+from scipy.special import expit
+
+from .bayesian_grid import infer_grid_posterior
+from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree
+from .bayesian_world_backup import WorldBackup, world_kernel
+
+
+class SampledWorldTest(unittest.TestCase):
+    def infer(self, root, *worlds, children=None):
+        action = ActionNode(*(children or range(1, len(worlds) + 1)), sampled=True)
+        tree = Tree((Node(evaluation=Evaluation(root, (0.,)), actions=(action,)), *worlds))
+        return infer_grid_posterior(tree, Settings(Noise(.4, .4)), keep_distributions=True)
+
+    def test_more_independent_worlds_at_same_outcome_mix_reduce_uncertainty(self):
+        win, loss = (Node(evaluation=Evaluation(v, exact_terminal=True)) for v in (1., 0.))
+        few = self.infer(.5, win, loss)
+        many = self.infer(.5, *((win, loss) * 10))
+        self.assertAlmostEqual(few.states[0].mean, .5)
+        self.assertAlmostEqual(many.states[0].mean, .5)
+        self.assertLess(0., many.states[0].sd)
+        self.assertLess(many.states[0].sd, few.states[0].sd)
+        np.testing.assert_allclose(few.distributions.actions[0][0], few.distributions.states[0], atol=1e-12)
+        self.assertEqual((few.states[1].mean, few.states[2].mean), (1., 0.))
+        self.assertEqual(few.distributions.state_median(1), 1.)
+
+    def test_exact_worlds_follow_bernoulli_likelihood_even_with_a_high_root_reading(self):
+        win, loss = (Node(evaluation=Evaluation(v, exact_terminal=True)) for v in (1., 0.))
+        result = self.infer(.999999, win, loss)
+        axis = np.asarray(result.distributions.log_odds)
+        center = axis[len(axis) // 2]
+        expected = np.exp(-.5 * (axis - center)**2 / (.4**2 + .4**2)) * expit(axis) * expit(-axis)
+        np.testing.assert_allclose(result.distributions.states[0], expected / expected.sum(), atol=1e-12)
+
+    def test_unobserved_worlds_and_duplicate_particle_add_no_evidence(self):
+        sample = Node(evaluation=Evaluation(.8))
+        first = self.infer(.5, sample)
+        padding = self.infer(.5, sample, Node(), Node())
+        duplicate = self.infer(.5, sample, children=(1, 1))
+        for result in (padding, duplicate):
+            np.testing.assert_allclose(first.distributions.states[0], result.distributions.states[0], atol=1e-12)
+        self.assertGreater(first.states[1].mean, first.states[0].mean)
+        self.assertGreater(self.infer(.7, sample).states[1].mean, first.states[1].mean)
+
+    def test_sampled_worlds_change_the_chance_action_not_the_choice_rule(self):
+        action = ActionNode(*range(2, 12), sampled=True)
+        root = Node(evaluation=Evaluation(.6, (0., 0.)), actions=(ActionNode(1), action))
+        strike = Node(evaluation=Evaluation(.6))
+        for value in (0., 1.):
+            world = Node(evaluation=Evaluation(value, exact_terminal=True))
+            result = infer_grid_posterior(Tree((root, strike, *((world,) * 10))), Settings(Noise(.4, .4)))
+            deterministic, chance = result.actions[0]
+            self.assertAlmostEqual(deterministic.mean, result.states[1].mean)
+            self.assertGreaterEqual(result.states[0].mean, max(deterministic.mean, chance.mean) - 1e-12)
+            self.assertEqual(chance.mean > deterministic.mean, bool(value))
+
+    def test_world_model_centers_on_mean_probability_and_downward_excludes_own_evidence(self):
+        axis = np.linspace(-14., 14., 401)
+        kernel = world_kernel(axis, 1.)
+        p = expit(axis)
+        np.testing.assert_allclose((kernel @ p)[100:-100], p[100:-100], atol=2e-5)
+        outside = np.exp(-axis**2)[None, :]
+        a, b = np.exp(-(axis - 1)**2)[None, :], np.exp(-(axis + 1)**2)[None, :]
+        backup = WorldBackup(kernel, axis, (1, 2), {1: a, 2: b}, {})
+        down = dict(backup.downward(outside))
+        for child, sibling in ((1, b), (2, a)):
+            exact = (outside * (sibling @ kernel.T)) @ kernel
+            np.testing.assert_allclose(down[child] / down[child].sum(), exact / exact.sum(), atol=1e-12)
+
+
+if __name__ == '__main__':
+    unittest.main()

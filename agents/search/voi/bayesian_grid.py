@@ -1,4 +1,4 @@
-"""Log-odds grid backup for trees with weighted chance outcomes."""
+"""Log-odds grid backup for trees with sampled chance outcomes."""
 
 from dataclasses import dataclass
 from math import hypot, log, log1p, sqrt
@@ -6,7 +6,7 @@ from math import hypot, log, log1p, sqrt
 import numpy as np
 
 from .bayesian_max_backup import Estimate, Settings, Tree
-from .bayesian_mean_backup import MeanBackup
+from .bayesian_world_backup import WorldBackup, world_kernel
 
 
 def _probability(log_odds):
@@ -85,8 +85,11 @@ class GridDistributions:
     states: tuple[tuple[float, ...], ...]
     actions: tuple[tuple[tuple[float, ...], ...], ...]
     log_odds: tuple[float, ...] | None = None
+    exact_states: dict[int, float] | None = None
 
     def state_median(self, node_id: int) -> float:
+        if self.exact_states and node_id in self.exact_states:
+            return self.exact_states[node_id]
         mass = np.asarray(self.states[node_id])
         cdf_at_centers = np.cumsum(mass) - .5 * mass
         if self.log_odds is not None:
@@ -133,33 +136,42 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
         raise ValueError('expected at least two bins per grid axis')
     if tree.nodes[0].evaluation is None:
         raise ValueError('log-odds inference requires a root evaluation')
-    exact = [node.evaluation.value for node in tree.nodes if node.evaluation and node.evaluation.exact_terminal]
-    if exact:
-        if any(len(node.children) > 1 for node in tree.nodes):
-            raise ValueError('log-odds inference supports exact terminals only on forced chains')
-        value, = exact
+    exact = {i: node.evaluation.value for i, node in enumerate(tree.nodes)
+             if node.evaluation and node.evaluation.exact_terminal}
+    sampled_children = {child for node in tree.nodes for action in node.actions if action.sampled
+                        for child in action.children}
+    terminals = {i: value for i, value in exact.items() if i in sampled_children}
+    if exact.keys() - terminals.keys():
+        if any(action.sampled for node in tree.nodes for action in node.actions) or any(
+                len(node.children) > 1 for node in tree.nodes):
+            raise ValueError('exact terminals require a sampled action or a forced chain')
+        value, = exact.values()
         states = (Estimate(value, 0.),) * len(tree.nodes)
         actions = tuple((states[0],) if node.actions else () for node in tree.nodes)
         distributions = GridDistributions((value,), ((1.,),) * len(states),
                                           tuple(((1.,),) if row else () for row in actions))
         return GridPosterior(states, actions, distributions if keep_distributions else None)
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
-                if node.evaluation is not None}
+                if node.evaluation is not None and i not in terminals}
     center = readings[0]
     radius = max(12., max(abs(reading - center) for reading in readings.values())
                  + 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd))
     axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
-    return _infer(tree, settings, readings, axis, (center - radius, center + radius), bias_bins,
+    return _infer(tree, settings, readings, terminals, axis, (center - radius, center + radius), bias_bins,
                   keep_distributions)
 
 
-def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions):
+def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_distributions):
     values = _probability(axis)
     bias, bias_weight = _bias_grid(list(readings.values()), settings.noise, bias_bins, bounds)
     shape = (len(bias), len(axis))
-    up, likelihoods, normalizers, means = {}, {}, {}, {}
+    up, likelihoods, normalizers, worlds = {}, {}, {}, {}
     action_up = {}
+    kernel = world_kernel(axis, settings.world_sd) if any(
+        action.sampled for node in tree.nodes for action in node.actions) else None
     for i in reversed(tree.order):
+        if i in terminals:
+            continue
         node = tree.nodes[i]
         likelihood = 1.
         if i in readings:
@@ -169,13 +181,12 @@ def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions
         likelihoods[i] = likelihood
         messages = []
         for j, action in enumerate(node.actions):
-            if len(action.outcomes) == 1:
-                messages.append(up[action.outcomes[0][0]])
+            if action.sampled:
+                backup = WorldBackup(kernel, axis, action.children, up, terminals)
+                worlds[i, j] = backup
+                messages.append(backup.upward)
             else:
-                children, weights = zip(*action.outcomes)
-                mean = MeanBackup(weights, [up[c] for c in children], log_odds=axis)
-                means[i, j] = mean
-                messages.append(mean.upward)
+                messages.append(up[action.children[0]])
         action_up[i] = messages
         if len(messages) > 1:
             fork = _Fork(axis, node, settings)
@@ -188,6 +199,10 @@ def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions
     states, actions = {}, {}
     state_mass, action_mass = {}, {}
     for i in tree.order:
+        if i in terminals:
+            states[i] = Estimate(terminals[i], 0.)
+            actions[i] = state_mass[i] = action_mass[i] = ()
+            continue
         outside = down.pop(i)
         states[i], state_mass[i] = _summarize(values, outside * up[i], keep_distributions)
         node = tree.nodes[i]
@@ -202,11 +217,12 @@ def _infer(tree, settings, readings, axis, bounds, bias_bins, keep_distributions
         actions[i], action_mass[i] = zip(*(_summarize(values, prior * likelihood, keep_distributions)
                                            for prior, likelihood in zip(messages, action_up[i])))
         for j, (action, message) in enumerate(zip(node.actions, messages)):
-            outcome_messages = means[i, j].downward(message) if (i, j) in means else (message,)
-            for (child, _), outcome_message in zip(action.outcomes, outcome_messages):
-                down[child] = _rescale(outcome_message)
+            if action.sampled:
+                down.update((child, _rescale(m)) for child, m in worlds[i, j].downward(message))
+            else:
+                down[action.children[0]] = _rescale(message)
     ids = range(len(states))
     distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
-                                       tuple(action_mass[i] for i in ids), tuple(axis.tolist()))
+                                       tuple(action_mass[i] for i in ids), tuple(axis.tolist()), terminals or None)
                      if keep_distributions else None)
     return GridPosterior(tuple(states[i] for i in ids), tuple(actions[i] for i in ids), distributions)

@@ -4,7 +4,7 @@ import numpy as np
 from scipy.special import expit, logit
 
 from .bayesian_grid import infer_grid_posterior
-from .bayesian_max_backup import ActionNode, Evaluation, Node, Noise, Settings, Tree
+from .bayesian_max_backup import Evaluation, Node, Noise, Settings, Tree
 
 
 class BayesianLogOddsTest(unittest.TestCase):
@@ -69,20 +69,6 @@ class BayesianLogOddsTest(unittest.TestCase):
     def test_requires_root_reading(self):
         with self.assertRaisesRegex(ValueError, 'root evaluation'):
             self.infer(Node())
-    def test_chance_averages_probabilities_and_sends_evidence_down(self):
-        action = ActionNode(outcomes=((1, .25), (2, .75)))
-        root = Node(evaluation=Evaluation(.65, (0.,)), actions=(action,))
-        unobserved = self.infer(root, Node(), Node())
-        lone = self.infer(Node(evaluation=Evaluation(.65)))
-        np.testing.assert_allclose(unobserved.distributions.states[0], lone.distributions.states[0], atol=1e-12)
-
-        observed = self.infer(root, Node(evaluation=Evaluation(.8)), Node(evaluation=Evaluation(.3)))
-        parent, first, second = (e.mean for e in observed.states)
-        self.assertAlmostEqual(parent, .25 * first + .75 * second, delta=2e-3)
-        np.testing.assert_allclose(observed.distributions.states[0], observed.distributions.actions[0][0], atol=1e-12)
-        higher = self.infer(Node(evaluation=Evaluation(.8, (0.,)), actions=(action,)),
-                            Node(evaluation=Evaluation(.8)), Node(evaluation=Evaluation(.3)))
-        self.assertGreater(higher.states[2].mean, second)
 
 
 if __name__ == '__main__':

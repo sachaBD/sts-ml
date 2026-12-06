@@ -102,6 +102,7 @@
     <h2 id="edit-title"></h2>
     <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
     <div class="row" id="edit-logit-row"><span>logit</span><input type="number" id="edit-logit" step="0.1"></div>
+    <div class="row" id="edit-sampled-row"><label><input id="edit-sampled" type="checkbox"> Sampled worlds</label></div>
     <div id="state-logits" hidden>
       <h2>Action logits</h2>
       <div id="state-logit-fields"></div>
@@ -186,6 +187,7 @@ async function infer() {
   const request = {
     nodes: order.map(id => ({value: nodes[id].value,
       actions: nodes[id].children.map(a => nodes[a].children.map(c => index[c])),
+      sampled: nodes[id].children.map(a => !!nodes[a].sampled),
       logits: observed(id) ? nodes[id].children.map(a => nodes[a].logit) : null})),
     settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
   };
@@ -250,8 +252,7 @@ function renderTree() {
   for (const id of ids) for (const c of nodes[id].children) {
     const x1 = X(id) + W / 2, y1 = Y(id) + cardHeight, x2 = X(c) + W / 2, y2 = Y(c), my = (y1 + y2) / 2;
     edges += `<path class="edge" d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}"/>`;
-    const label = nodes[id].action && nodes[id].children.length > 1 ? `1/${nodes[id].children.length}` :
-      (observed(id) && nodes[c].logit !== null ? `logit ${Number(nodes[c].logit.toPrecision(4))}` : '');
+    const label = observed(id) && nodes[c].logit !== null ? `logit ${Number(nodes[c].logit.toPrecision(4))}` : '';
     if (!label) continue;
     const cw = label.length * 6 + 12, cx = (x1 + x2) / 2;
     edges += `<g class="chip"><rect x="${cx - cw / 2}" y="${my - 10}" width="${cw}" height="20" rx="10"/>`
@@ -259,7 +260,7 @@ function renderTree() {
   }
   for (const id of ids) {
     const n = nodes[id], e = estimates[id], p = previous[id];
-    const label = n.action ? 'Action' : 'State';
+    const label = n.sampled ? 'Chance' : n.action ? 'Action' : 'State';
     const detail = n.action ? `${n.children.length} ${n.children.length === 1 ? 'particle' : 'particles'}` : n.value === null ? 'unobserved' : 'v ' + fmt(n.value, 2);
     let t = `<text x="14" y="22" class="id">${label} #${id}</text><text x="${W - 36}" y="22" class="v" text-anchor="end">${detail}</text>`;
     if (e) {
@@ -348,6 +349,9 @@ function renderPanel() {
     $('edit-range').disabled = n.value === null;
     $('edit-logit-row').hidden = !n.action || !observed(n.parent);
     $('edit-logit').value = n.logit ?? '';
+    $('edit-sampled-row').hidden = !n.action;
+    $('edit-sampled').checked = !!n.sampled;
+    $('edit-sampled').disabled = n.children.length > 1;
     $('state-logits').hidden = !!n.action || !n.children.length;
     if (!$('state-logits').hidden) {
       $('state-logit-fields').innerHTML = observed(selected) ? n.children.map(id =>
@@ -385,7 +389,7 @@ function serializeTree() {
   const lines = [];
   if (0 in nodes) (function walk(id, depth) {
     const n = nodes[id];
-    const fields = n.action ? 'action' + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
+    const fields = n.action ? (n.sampled ? 'action=chance' : 'action') + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
     lines.push('  '.repeat(depth) + fields);
     n.children.forEach(c => walk(c, depth + 1));
   })(0, 0);
@@ -417,7 +421,7 @@ function deserialize(text) {
     for (const pair of [head, ...rest]) {
       const [k, x] = pair.split('=');
       if (k === 'v' && x === '?') { fields.v = null; continue; }
-      if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; continue; }
+      if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; fields.sampled = x === 'chance'; continue; }
       if (!['v', 'logit'].includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad field ${pair}`);
       fields[k] = parseFloat(x);
     }
@@ -428,7 +432,7 @@ function deserialize(text) {
     const addAction = () => {
       if (parent === null || parsed[parent].action || 'v' in fields && fields.action) fail('action must be under a state');
       if ((parsed[parent].value !== null) !== ('logit' in fields)) fail('an action needs a logit only under an observed state');
-      return append(parsed, count++, parent, {action: true, logit: fields.logit ?? null});
+      return append(parsed, count++, parent, {action: true, sampled: !!fields.sampled, logit: fields.logit ?? null});
     };
     if (fields.action) {
       stack.push({indent, id: addAction()});
@@ -442,6 +446,7 @@ function deserialize(text) {
   });
   for (const n of Object.values(parsed)) {
     if (n.action && !n.children.length) throw new Error(`action #${n.id} needs at least one particle`);
+    if (n.action && n.children.length > 1) n.sampled = true;
   }
   return {parsed, settings, count};
 }
@@ -460,6 +465,7 @@ function addNode() {
   if (parent !== null && !nodes[parent].action) {
     appendAction(parent, observed(parent) ? parseFloat($('add-logit').value) : null, value);
   } else {
+    if (parent !== null) nodes[parent].sampled = true;
     const id = append(nodes, nextId++, parent, {value});
     if (parent === null) selected = id;
   }
@@ -545,6 +551,7 @@ $('tree').addEventListener('click', ev => {
     if (observed(id)) $('edit-logit').focus();
   } else if (ev.target.closest('.add-particle')) {
     snapshot();
+    nodes[id].sampled = true;
     selected = append(nodes, nextId++, id, {value: null});
     infer();
     $('edit-value').focus();
@@ -572,6 +579,11 @@ function setField(field, x, id = selected) {
 $('edit-value').onchange = ev => setField('value', readValue(ev.target.value));
 $('edit-range').oninput = ev => { $('edit-value').value = ev.target.value; };
 $('edit-range').onchange = ev => setField('value', parseFloat(ev.target.value));
+$('edit-sampled').onchange = ev => {
+  snapshot();
+  nodes[selected].sampled = ev.target.checked;
+  infer();
+};
 $('edit-logit').onchange = ev => setField('logit', parseFloat(ev.target.value));
 $('state-logit-fields').onchange = ev => setField('logit', parseFloat(ev.target.value), Number(ev.target.dataset.action));
 

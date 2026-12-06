@@ -27,16 +27,22 @@ A lone interior reading is the posterior median. We still report the
 mean and SD in win probability, where the mean need not equal the median.
 Use the raw NN value logit when available. With only a rounded `0` or `1`,
 use the finite reading for `0.01` or `0.99`, respectively. A known terminal
-result is exact; the grid handles it on forced chains only.
+result is exact, not a rounded NN prediction.
 
 ## Chance actions
 
-An action with one outcome inherits its value. For more than one outcome,
-use the weighted mean of their true **win probabilities**, not their
-log-odds, then put that action value back on the grid. The weights describe
-the listed outcomes; we do not infer them from a sample.
+A deterministic action inherits its successor's value. A chance action
+has an unknown mean win probability `p` across all possible worlds.
+The particles we evaluate are samples, not the whole distribution.
 
-Condition the outcome prior on the action's mean so it does not add a
-second prior on the action value. The downward pass uses the same mean and
-weights, but excludes the target outcome's own evidence: that evidence is
-included when forming its posterior, not before.
+A sampled terminal win contributes likelihood `p`; a loss contributes
+`1 - p`. In a nonterminal world, the true value's log-odds are Gaussian
+with SD `world_sd`. Choose the location so its mean in win probability
+is `p`. Both types of samples have mean `p`; for now we condition on
+the sample type and do not infer how often the action ends the fight.
+
+Given `p` and the shared evaluator error `b`, sampled worlds contribute
+independent likelihoods. Going down, send each world the action's
+outside evidence and its siblings' evidence, not its own. Reused
+particles are not new samples. An unevaluated world supplies no
+likelihood, and reaching the particle cap does not make `p` exact.
