@@ -8,8 +8,9 @@ from .bayesian_grid import infer_grid_posterior
 from .bayesian_max_backup import ActionNode, Evaluation as E, Node, Noise, Settings, Tree
 
 
-def _random_tree(states, seed, chance=0.):
-    """Up to 4 actions per state; a chance action samples more worlds, some of them won or lost."""
+def _random_tree(states, seed, chance=0., links=0):
+    """Up to 4 actions per state; a chance action samples more worlds, some of them won or lost.
+    Then `links` more deterministic actions, each to an existing state that is not an ancestor."""
     rng = random.Random(seed)
     actions, terminals = {0: []}, set()
     while len(actions) + len(terminals) < states:
@@ -26,6 +27,14 @@ def _random_tree(states, seed, chance=0.):
             terminals.add(child)
         else:
             actions[child] = []
+
+    def below(state):
+        return {state}.union(*(below(c) for children, _ in actions.get(state, ()) for c in children))
+    while links:
+        state, target = rng.choice(list(actions)), rng.choice(list(actions)[1:])
+        if state not in below(target) and len(actions[state]) < 4:
+            actions[state].append(([target], False))
+            links -= 1
     return Tree(tuple(
         Node(evaluation=E(float(rng.random() < .5), exact_terminal=True)) if i in terminals else
         Node(evaluation=E(rng.uniform(.1, .9), tuple(rng.uniform(-2, 2) for _ in actions[i])),
@@ -70,6 +79,35 @@ class GaussianBackupTest(unittest.TestCase):
                     self.assertEqual(g_sd is None, e_sd is None)
                     if g_sd is not None:
                         self.assertAlmostEqual(g_sd, e_sd, delta=1e-2)
+
+    def test_transpositions_are_close_to_the_grid(self):
+        settings = Settings(Noise(0., .4))
+        errors = []
+        for seed in range(8):
+            tree = _random_tree(10, seed, chance=.4, links=1)
+            expected = infer_grid_posterior(tree, settings, value_bins=513, bias_bins=2).states
+            got = infer_gaussian_posterior(tree, settings).states
+            errors += [abs(g.mean - e.mean) for g, e in zip(got, expected)]
+        self.assertLess(np.median(errors), 5e-4)
+        self.assertLess(max(errors), 2e-2)
+
+    def test_a_shared_state_matches_the_grid_with_drift(self):
+        settings = Settings(Noise(.4, .4, chance_correlation=.5, deterministic_correlation=.7))
+        trees = (
+            # Two actions reach state 1: when one is best, the other ties it.
+            Tree((Node((1, 1, 2), E(.6, (1., 1., 0.))), Node(evaluation=E(.7)), Node(evaluation=E(.55)))),
+            # State 2 is a sampled world and also a deterministic successor.
+            Tree((Node(evaluation=E(.6, (0., .3)), actions=(ActionNode(1, 2, sampled=True), ActionNode(2))),
+                  Node(evaluation=E(.7)), Node(evaluation=E(.5)))),
+        )
+        for tree in trees:
+            expected = infer_grid_posterior(tree, settings, value_bins=513, bias_bins=64)
+            got = infer_gaussian_posterior(tree, settings)
+            for g, e in zip(got.states, expected.states):
+                self.assertAlmostEqual(g.mean, e.mean, delta=1.5e-3)
+            for g_row, e_row in zip(got.actions, expected.actions):
+                for g, e in zip(g_row, e_row):
+                    self.assertAlmostEqual(g.mean, e.mean, delta=1.5e-3)
 
 
 if __name__ == '__main__':

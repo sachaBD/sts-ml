@@ -19,8 +19,9 @@ worlds and on forced chains. The explorer uses this solver; live search does not
 over each state's value and the shared error, by expectation propagation. It stores a few
 numbers per state instead of a grid. A choice between actions and a chance action's worlds
 are matched by their mean and covariance, so a belief with two peaks loses its shape. Every
-state needs an NN reading, except exact terminals sampled by a chance action; it does not
-yet support transpositions.
+state needs an NN reading, except exact terminals sampled by a chance action. Transpositions
+are handled as on the grid, with each open shared state's value as one more Gaussian variable.
+Quadrature grows twelvefold per variable; a factor needing more than five is refused.
 
 A deterministic action inherits its successor's value. A chance action
 infers its value from sampled worlds, not a fixed list of outcomes. A

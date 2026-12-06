@@ -2,7 +2,7 @@
 
 Build a tree of states, actions, and chance particles and inspect the Bayesian backup posterior.
 **Settings → solver** picks the grid backup or its Gaussian approximation (`bayesian_gaussian`); the Gaussian solver
-needs an NN value at every state except won or lost worlds, and does not support links.
+needs an NN value at every state except won or lost worlds.
 
 To add a transposition, select an action and **Link** it to an existing state. In the tree text, `link=N` on an action line
 names the state by the card number it gets when the text is loaded.

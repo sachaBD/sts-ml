@@ -90,3 +90,9 @@ value bins, and overlapping shared states multiply again. Inference
 refuses messages above `2^25` cells. A shared state's `b` drifts from its
 first parent's. With `deterministic_correlation = 1`, which parent comes
 first does not change the result.
+
+The Gaussian solver (`bayesian_gaussian`) conditions the same way, with
+each shared value one more Gaussian variable. It cannot represent a value
+that equals a shared state's with some probability and is otherwise
+spread, so it is least accurate where two paths can both end at the
+shared state's value.

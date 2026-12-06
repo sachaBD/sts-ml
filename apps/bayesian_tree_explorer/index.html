@@ -140,7 +140,7 @@
       <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
       <div class="row" title="Correlation between a state's shared error and each of its sampled worlds' (1 = one error for the whole tree)"><span>chance_correlation</span><input type="number" id="chance_correlation" step="0.05" min="0" max="1" value="1.00"></div>
       <div class="row" title="Correlation between a state's shared error and its deterministic successor's (1 = no drift)"><span>deterministic_correlation</span><input type="number" id="deterministic_correlation" step="0.05" min="0" max="1" value="1.00"></div>
-      <div class="row" title="grid: exact on the grid. gaussian: a Gaussian per state, fitted by expectation propagation; needs an NN value at every state except won or lost worlds, and no links"><span>solver</span><select id="solver"><option value="grid">grid</option><option value="gaussian">gaussian</option></select></div>
+      <div class="row" title="grid: exact on the grid. gaussian: a Gaussian per state, fitted by expectation propagation; needs an NN value at every state except won or lost worlds"><span>solver</span><select id="solver"><option value="grid">grid</option><option value="gaussian">gaussian</option></select></div>
       <div class="row" title="Grid cells per axis; for the gaussian solver, only the plot's bins"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
     </details>
   </section>
