@@ -3,12 +3,15 @@
   --accent: #b4442c; --good: #2d7a4f; --bad: #b3261e; --chip: #f0eee9; --amber: #e8a23a;
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+body {
+  margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg);
+  display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden;
+}
 
 /* Persistent document bar */
 header {
   display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel);
-  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3;
+  border-bottom: 1px solid var(--line);
 }
 header h1 { font-size: 15px; margin: 0 12px 0 0; white-space: nowrap; }
 header .path { flex: 1; min-width: 200px; }
@@ -16,10 +19,10 @@ header .path { flex: 1; min-width: 200px; }
 #status.error { color: var(--bad); }
 
 /* Persistent shell: fight list sidebar + unified fight workspace */
-main { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 51px); }
+main { display: grid; grid-template-columns: 280px 1fr; min-height: 0; }
 nav {
   border-right: 1px solid var(--line); background: var(--panel); padding: 10px;
-  overflow-y: auto; position: sticky; top: 51px; max-height: calc(100vh - 51px);
+  overflow-y: auto; min-height: 0;
 }
 nav .tools { display: flex; gap: 6px; margin-bottom: 8px; }
 nav ol { list-style: none; margin: 0; padding: 0; }
@@ -42,11 +45,10 @@ nav li.selected .badge { background: rgba(255,255,255,.18); color: #fff; }
 .badge.bad { background: #fbeceb; color: var(--bad); }
 
 /* Workspace sub-bar (mode tabs + contextual actions) */
-.workspace { display: flex; flex-direction: column; min-width: 0; }
+.workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .workspace-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--line);
-  position: sticky; top: 51px; z-index: 2;
+  padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0;
 }
 .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 7px; background: var(--chip); border: 1px solid var(--line); }
 .tab {
@@ -57,6 +59,7 @@ nav li.selected .badge { background: rgba(255,255,255,.18); color: #fff; }
 .tab[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .workspace-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pane {
+  flex: 1; overflow-y: auto; min-height: 0;
   padding: 16px 20px; display: grid; gap: 14px;
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-content: start;
 }
@@ -70,11 +73,6 @@ nav li.selected .badge { background: rgba(255,255,255,.18); color: #fff; }
 }
 .problems { background: #fbeceb; border-color: #f0c4c0; color: var(--bad); }
 .problems ul { margin: 0; padding-left: 18px; }
-.notice {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  background: #fdf7ea; border-color: #eed6a4; font-size: 13px;
-}
-.notice .actions { display: flex; gap: 6px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 12px; }
 label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); }
 input, select, button {

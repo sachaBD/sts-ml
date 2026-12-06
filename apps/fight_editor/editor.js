@@ -201,6 +201,7 @@ function selectFight(index) {
 function setTab(next) {
   if (next === tab) return;
   tab = next;
+  turnError = null;
   render();
   if (tab === 'turn' && !built && !turnLoading) loadTurn();
 }
@@ -244,12 +245,6 @@ function renderStart(f) {
   const problems = f.problems.length ? h('div', {class: 'card wide problems'},
     h('h2', {}, 'Cannot save'),
     h('ul', {}, f.problems.map(p => h('li', {}, p)))) : null;
-
-  const turnNotice = f.turn ? h('div', {class: 'card wide notice'},
-    h('span', {}, 'This fight has a custom turn. Start edits to encounter, deck, relics, or HP will not replace it unless reset.'),
-    h('div', {class: 'actions'},
-      h('button', {onclick: () => setTab('turn')}, 'Edit turn'),
-      h('button', {disabled: Boolean(f.problems.length), onclick: resetTurn}, 'Reset to drawn'))) : null;
 
   const fight = h('div', {class: 'card'}, h('h2', {}, 'Fight'),
     h('div', {class: 'fields'},
@@ -319,7 +314,7 @@ function renderStart(f) {
   const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'start JSON'),
     h('pre', {}, JSON.stringify(s, null, 1)));
 
-  return absent([problems, turnNotice, fight, player, relics, potions, deck, raw]);
+  return absent([problems, fight, player, relics, potions, deck, raw]);
 }
 
 function statusesEditor(listId, map, onset) {
@@ -411,14 +406,13 @@ function renderTurn(f) {
         h('button', {onclick: () => setTab('start')}, 'Edit fight start')))];
   }
   const t = built.turn;
-  const errorCard = turnError ? h('div', {class: 'card wide problems'}, h('h2', {}, 'Turn edit rejected'), h('div', {}, turnError)) : null;
   const piles = h('div', {class: 'card wide'}, h('h2', {}, 'Cards'),
     h('div', {class: 'cards-layout'}, cardPicker, h('div', {}, Object.keys(PILES).map(pile => renderPile(t, pile)))));
   const raw = h('details', {class: 'card wide'}, h('summary', {class: 'muted'}, 'turn JSON'),
     h('pre', {}, JSON.stringify(t, null, 1)));
   $('player-statuses').replaceChildren(...built.statuses.player.map(n => h('option', {value: pretty(n)})));
   $('monster-statuses').replaceChildren(...built.statuses.monster.map(n => h('option', {value: pretty(n)})));
-  return absent([errorCard, renderTurnPlayer(t), ...t.monsters.map(renderTurnMonster), piles, raw]);
+  return [renderTurnPlayer(t), ...t.monsters.map(renderTurnMonster), piles, raw];
 }
 
 function render() {
@@ -510,13 +504,8 @@ window.addEventListener('hashchange', () => setTab(location.hash === '#turn' ? '
   }, addTo);
   $('relic-names').replaceChildren(...catalog.relics.map(n => h('option', {value: pretty(n)})));
 
-  const legacyTurn = location.pathname === '/turn';
-  tab = (legacyTurn || location.hash === '#turn') ? 'turn' : 'start';
-  if (legacyTurn) {
-    doc = await call('/api/document');
-    const index = +(new URLSearchParams(location.search).get('fight') ?? 0);
-    selected = Math.min(Math.max(0, Number.isFinite(index) ? index : 0), Math.max(0, doc.fights.length - 1));
-  } else if (location.search.length > 1) {
+  tab = location.hash === '#turn' ? 'turn' : 'start';
+  if (location.search.length > 1) {
     try {
       doc = await call('/api/url', {query: location.search.slice(1)});
       selected = doc.selected ?? 0;

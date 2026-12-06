@@ -3,6 +3,7 @@
 The server holds the open document; the page only renders it and sends edits, so 64-bit seeds never pass
 through JavaScript numbers on their way back to disk."""
 import argparse
+import copy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -16,6 +17,7 @@ from environments.combat.start_edits import ROOMS, SCALARS, problems
 from .card_art import CardArt
 from .document import Document
 from .start_url import from_query, to_query
+from .turn_sync import sync_turn
 from .turns import EXECUTABLE, TurnBuilder
 
 PAGE = Path(__file__).with_name('editor.html')
@@ -55,6 +57,16 @@ def listing(directory):
                 entries=[dict(name=p.name, path=str(p), dir=p.is_dir()) for p in entries])
 
 
+def edit_fight(doc, turns, fight, op, args):
+    """Apply a fight-start edit and keep any custom turn on the fight coherent with it."""
+    row = doc.rows[fight]
+    old_start = copy.deepcopy(row['start'])
+    saved_turn = row.get('turn')
+    doc.edit(fight, op, **args)
+    if saved_turn is not None:
+        doc.set_turn(fight, sync_turn(old_start, row['start'], saved_turn, op, args, turns))
+
+
 def turn(doc, turns, fight, turn=None, reset=False):
     """The fight's turn as built: its saved turn, or turn (then saved), or after reset the first turn as drawn."""
     row = doc.rows[fight]
@@ -73,7 +85,7 @@ def handler(doc, art, runs, turns):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
-            if url.path in ('/', '/turn'):
+            if url.path == '/':
                 self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
             elif url.path in ASSETS:
                 self.reply(200, PAGE.with_name(url.path[1:]).read_bytes(), ASSETS[url.path])
@@ -117,7 +129,7 @@ def handler(doc, art, runs, turns):
                         case '/api/save':
                             doc.save(body['path'], body.get('overwrite', False))
                         case '/api/edit':
-                            doc.edit(body['fight'], body['op'], **body.get('args', {}))
+                            edit_fight(doc, turns, body['fight'], body['op'], body.get('args', {}))
                         case '/api/url':
                             extra['selected'] = doc.adopt(from_query(body['query'], doc.starter()))
                         case '/api/fights' if body['op'] in FIGHT_OPS:
@@ -157,7 +169,7 @@ def main():
     parser.add_argument('--port', type=int, default=8750)
     parser.add_argument('--runs', type=Path, default=RUNS, help='where Browse… starts')
     parser.add_argument('--game-jar', type=Path, default=GAME_JAR, help="the game's desktop-1.0.jar, for card art")
-    parser.add_argument('--turn-builder', type=Path, default=EXECUTABLE, help='the fight_editor_turn binary, for the turn page')
+    parser.add_argument('--turn-builder', type=Path, default=EXECUTABLE, help='the fight_editor_turn binary, for the Turn tab')
     args = parser.parse_args()
     art = CardArt(args.game_jar) if args.game_jar.is_file() else None
     if not art:
