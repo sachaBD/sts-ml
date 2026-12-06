@@ -48,9 +48,9 @@ def main():
             try:
                 for line in islice(starts, args.limit):
                     row = json.loads(line)
-                    for snapshot in paired_probes(proc, row['start'], worlds=args.worlds, stride=args.stride,
+                    for snapshot in paired_probes(proc, row['state'], worlds=args.worlds, stride=args.stride,
                                                   decisions=args.decisions, actions=args.actions):
-                        print(json.dumps(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
+                        print(json.dumps(dict(fight_id=row['fight_id'], encounter=row['state']['encounter'],
                                               **snapshot), allow_nan=False), file=out, flush=True)
             finally:
                 proc.stdin.close()

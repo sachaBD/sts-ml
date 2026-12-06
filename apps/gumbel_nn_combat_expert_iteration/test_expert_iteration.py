@@ -82,7 +82,7 @@ class ExpertIterationInvariants(unittest.TestCase):
         self.out = Path(self.tmp.name)
         (self.out / 'inputs').mkdir()
         (self.out / 'config.toml').write_text(CONFIG)
-        self.decks = [dict(fight_id=name, start=dict(hp=40, max_hp=80)) for name in 'abc']
+        self.decks = [dict(fight_id=name, state=dict(hp=40, max_hp=80)) for name in 'abc']
         (self.out / 'inputs/starts.json').write_text(json.dumps(self.decks))
         (self.out / 'inputs/evaluation').mkdir()
         (self.out / 'inputs/evaluation/validation.jsonl').write_text(json.dumps(dict(fight_id='t', start={})) + '\n')

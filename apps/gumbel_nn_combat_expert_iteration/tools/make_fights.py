@@ -1,5 +1,5 @@
 """Builds the app's input files once, offline. A fights file is JSON lines, one playable fight per line:
-{"fight_id": ..., "start": <fight start, environments/combat/fight_start.hpp>}.
+{"fight_id": ..., "state": <CombatState, environments/combat/combat_state.hpp>}.
 
   python -m apps.gumbel_nn_combat_expert_iteration.tools.make_fights decks DECKS.toml OUT.jsonl
       Training fights: one per [[deck]] (name, starts parquet, deck_id, hp, max_hp); fight_id is the deck name.
@@ -19,6 +19,10 @@ import pyarrow.parquet as pq
 
 from apps.gumbel_nn_combat_expert_iteration.files import read_jsonl
 from environments.combat.starts import fights
+
+
+def _to_state(start):
+    return {('draw' if k == 'deck' else k): v for k, v in start.items()}
 from runs.run import run_dir
 
 from apps.gumbel_nn_combat_expert_iteration.reporting import deck_of
@@ -39,7 +43,7 @@ def load_bases(decks):
 
 
 def deck_fights(decks):
-    return [dict(fight_id=name, start=row['start']) for name, row in load_bases(decks).items()]
+    return [dict(fight_id=name, state=_to_state(row['start'])) for name, row in load_bases(decks).items()]
 
 
 def results(player):
@@ -51,32 +55,32 @@ def results(player):
 def teacher_fights(training, teacher, name, fights_per_deck, generated_per_deck=0, namespace=None, baselines=()):
     """(fights, baselines, cohorts): the teacher's fights for the training decks, topped up to
     generated_per_deck per deck with fresh seeds; baselines {name: {fight_id: won}} over those fights."""
-    starts = {f['fight_id']: f['start'] for f in training}
-    reference = [row for row in results(teacher) if deck_of(row['fight_id']) in starts]
-    stable = lambda start: {k: v for k, v in start.items() if k not in {'seed', 'misc_rng', 'potion_rng'}}
-    for deck, start in starts.items():
+    states = {f['fight_id']: f['state'] for f in training}
+    reference = [row for row in results(teacher) if deck_of(row['fight_id']) in states]
+    stable = lambda state: {k: v for k, v in state.items() if k not in {'seed', 'misc_rng', 'potion_rng'}}
+    for deck, state in states.items():
         rows = [row for row in reference if deck_of(row['fight_id']) == deck]
         if not rows and generated_per_deck:
             continue  # added decks have no teacher fights
         if len(rows) != fights_per_deck or any(row['status'] != 'completed' for row in rows):
             raise ValueError(f'{deck}: expected {fights_per_deck} completed teacher fights')
-        if any(stable(row['fight']['start']) != stable(start) for row in rows):
-            raise ValueError(f'{deck}: teacher loadout differs from training start')
-    out = [dict(fight_id=row['fight_id'], start=row['fight']['start']) for row in reference]
+        if any(stable(_to_state(row['fight']['start'])) != stable(state) for row in rows):
+            raise ValueError(f'{deck}: teacher loadout differs from training state')
+    out = [dict(fight_id=row['fight_id'], state=_to_state(row['fight']['start'])) for row in reference]
     originals = {deck_of(row['fight_id']) for row in reference}
     if generated_per_deck:
-        for deck, start in starts.items():
+        for deck, state in states.items():
             count = generated_per_deck - sum(deck_of(f['fight_id']) == deck for f in out)
             if count < 0:
                 raise ValueError('generated_per_deck must include the teacher fights')
-            out += fights(dict(fight_id=deck, start=start), f'{namespace}:{deck}:validation', count)
-        if len({f['start']['seed'] for f in out}) != len(out):
+            out += fights(dict(fight_id=deck, state=state), f'{namespace}:{deck}:validation', count)
+        if len({f['state']['seed'] for f in out}) != len(out):
             raise ValueError('validation seed collision')
     won = {name: {row['fight_id']: row['fight']['won'] for row in reference}}
     for other, player in baselines:
         won[other] = {row['fight_id']: row['fight']['won'] for row in results(player)
                       if row['fight_id'] in won[name] and row['status'] == 'completed'}
-    cohorts = {deck: 'original' if deck in originals else 'added' for deck in starts}
+    cohorts = {deck: 'original' if deck in originals else 'added' for deck in states}
     return out, won, cohorts
 
 

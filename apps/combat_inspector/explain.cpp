@@ -33,7 +33,7 @@ private:
 class Inspection final : public infra::Episode {
 public:
     Inspection(std::size_t index, const Json& request, const nn::NetworkEvaluator& evaluator, Responses& responses)
-        : index_{index}, fight_{replay(request.at("start"), request.at("moves"))},
+        : index_{index}, fight_{replay(request.at("state"), request.at("moves"))},
           include_views_{request.value("views", false)}, responses_{responses} {
         const auto config = search_config(request.at("search"));
         if (include_views_) views_.emplace(combat::observation_key(fight_.state()), combat::view(fight_.state()));

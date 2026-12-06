@@ -1,7 +1,7 @@
 """Interactive combat inspection session: run scheduled Gumbel searches and steer waves on the same graph.
 
     with Lab(checkpoint) as lab:
-        tree = lab.tree(position['start'], position['moves'])
+        tree = lab.tree(position['state'], position['moves'])
         tree.simulate([(0, 0), (1, 0), (0, 1)])    # (move_or_path, world[, descend]): any world >= 0
         tree.root['moves'][0]['q']                  # the search's value of move 0
         tree.root['moves'][0]['worlds']             # per world: its visits and its own value of move 0
@@ -58,10 +58,10 @@ class Lab:
         return response
 
     def trees(self, positions, *, draw=0, search=None, include_graph=False):
-        """Open a tree per (start, moves); None for a fight already over. Evaluates every root in one batch."""
+        """Open a tree per (state, moves); None for a fight already over. Evaluates every root in one batch."""
         spec = []
-        for start, moves in positions:
-            entry = dict(start=start, moves=list(moves))
+        for state, moves in positions:
+            entry = dict(state=state, moves=list(moves))
             if search is not None:
                 entry['search'] = dict(search)
             else:

@@ -1,7 +1,7 @@
 #include "agents/combat/player/episodes.hpp"
 #include "agents/combat/player/decision.hpp"
 #include "agents/combat/player/fight_samples.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include <chrono>
 #include <optional>
 #include <span>
@@ -26,7 +26,7 @@ struct Episodes::Game {
 
     explicit Game(Json r)
         : record(std::move(r)),
-          fight{combat::start_battle(record.at("start")), record.at("start").at("seed").get<std::uint64_t>()} {}
+          fight{combat::load_battle(record.at("state")), record.at("state").at("seed").get<std::uint64_t>()} {}
 
     // Play on until the search needs the network (its requests) or the game is over (none).
     std::span<const infra::Tokens> advance(const Episodes& episodes) {

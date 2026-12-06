@@ -34,12 +34,12 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
 
     def test_edit_preserves_large_seeds_and_clears_indices(self):
         deck = [dict(id=1, upgraded=True, misc=0)]
-        start = dict(seed=2**63 + 5, potion_rng=dict(seed0=2**63 + 7), deck=[], bottled=[0, -1, -1])
-        edited = json.loads(deck_start(json.dumps(start), deck, 3))
-        self.assertEqual(edited, dict(start, deck=deck, bottled=[-1] * 3))
+        state = dict(seed=2**63 + 5, potion_rng=dict(seed0=2**63 + 7), draw=[], bottled=[0, -1, -1])
+        edited = json.loads(deck_start(json.dumps(state), deck, 3))
+        self.assertEqual(edited, dict(state, draw=deck, bottled=[-1] * 3))
         self.assertEqual(json.loads(deck_start(json.dumps(edited), deck, 3)), edited)
         with self.assertRaises(ValueError):
-            deck_start(json.dumps(start), [dict(deck[0], id=3)], 3)
+            deck_start(json.dumps(state), [dict(deck[0], id=3)], 3)
 
 
 if __name__ == '__main__':

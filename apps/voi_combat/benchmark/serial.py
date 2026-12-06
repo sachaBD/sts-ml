@@ -149,11 +149,11 @@ def shard(task):
     with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
             for row in starts:
-                arms = [play(proc, row['start'], None, args.cap)]
-                arms.extend(play(proc, row['start'], price, args.cap, belief_factory, scorer,
+                arms = [play(proc, row['state'], None, args.cap)]
+                arms.extend(play(proc, row['state'], price, args.cap, belief_factory, scorer,
                                  selector=selector, model_config=model_config, thinking_weights=weights)
                             for price in args.prices for selector in selectors)
-                results.append(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
+                results.append(dict(fight_id=row['fight_id'], encounter=row['state']['encounter'],
                                     adaptive_scale=args.adaptive_scale,
                                     observation_model=observation_settings, arms=arms))
         finally:

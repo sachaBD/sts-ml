@@ -56,8 +56,8 @@ int main(int argc, char** argv) try {
             const auto& row = wave[i];
             const auto id = row.at("id").get<std::size_t>();
             if (!ids.insert(id).second) throw std::invalid_argument{"duplicate fight command in a wave"};
-            if (row.contains("start")) {
-                if (!sessions.emplace(id, std::make_unique<Session>(row.at("start"), network.encoding,
+            if (row.contains("state")) {
+                if (!sessions.emplace(id, std::make_unique<Session>(row.at("state"), network.encoding,
                                                                    Session::Predict{}, false)).second)
                     throw std::invalid_argument{"fight already active"};
                 sessions.at(id)->begin(nullptr);

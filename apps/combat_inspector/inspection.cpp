@@ -1,5 +1,5 @@
 #include "apps/combat_inspector/inspection.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "environments/combat/public.hpp"
 #include "environments/combat/view.hpp"
 #include <algorithm>
@@ -38,8 +38,8 @@ Json decision_json(const search::Result& result) {
 }
 }  // namespace
 
-player::Fight replay(const Json& start, const Json& moves) {
-    player::Fight fight{combat::start_battle(start), start.at("seed").get<std::uint64_t>()};
+player::Fight replay(const Json& state, const Json& moves) {
+    player::Fight fight{combat::load_battle(state), state.at("seed").get<std::uint64_t>()};
     if (!moves.is_array()) throw std::invalid_argument{"moves must be an array of action bits"};
     for (const auto& bits : moves) {
         if (!bits.is_number_integer() || bits < 0 || bits > std::numeric_limits<std::uint32_t>::max())
@@ -283,7 +283,7 @@ struct Session::Impl {
         staged.reserve(requests.size());
         std::vector<Tree*> active;
         for (const auto& request : requests) {
-            auto fight = replay(request.at("start"), request.at("moves"));
+            auto fight = replay(request.at("state"), request.at("moves"));
             const auto obs = combat::observation_key(fight.state());
             auto view = combat::view(fight.state());
             const bool include_graph = request.value("include_graph", false);
