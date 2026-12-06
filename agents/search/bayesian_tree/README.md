@@ -17,9 +17,10 @@ worlds and on forced chains. The explorer uses this solver; live search does not
 
 `bayesian_gaussian.infer_gaussian_posterior` approximates the same posterior with a Gaussian
 over each state's value and the shared error, by expectation propagation. It stores a few
-numbers per state instead of a grid. A choice between actions is matched by its mean and
-covariance, so a belief with two peaks loses its shape. It supports evaluated states and
-deterministic actions that share their state's error.
+numbers per state instead of a grid. A choice between actions and a chance action's worlds
+are matched by their mean and covariance, so a belief with two peaks loses its shape. Every
+state needs an NN reading, except exact terminals sampled by a chance action; it does not
+yet support transpositions.
 
 A deterministic action inherits its successor's value. A chance action
 infers its value from sampled worlds, not a fixed list of outcomes. A

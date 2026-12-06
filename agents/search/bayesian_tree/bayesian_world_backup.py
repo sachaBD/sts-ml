@@ -3,8 +3,14 @@
 import numpy as np
 
 
-def world_kernel(axis, sd):
-    # Pick the location whose mean win probability is the action's value.
+# A chance action's worlds share a spread, with a prior symmetric around world_sd in log spread.
+SPREAD_SCALES = np.array([.5, 1., 2.])
+SPREAD_PRIOR = np.array([.25, .5, .25])
+
+
+def world_centers(axis, sd):
+    """For each log-odds value on an increasing axis, the location of worlds with this spread
+    whose mean win probability is that value's."""
     # Integrate the sigmoid under a Gaussian, then invert this monotone map.
     points, weights = np.polynomial.hermite.hermgauss(24)
     margin = sd**2 / 2
@@ -13,26 +19,27 @@ def world_kernel(axis, sd):
     log_weights = np.log(weights)
     means = (np.logaddexp.reduce(log_weights - np.logaddexp(0., -sample), axis=1)
              - np.logaddexp.reduce(log_weights - np.logaddexp(0., sample), axis=1))
-    centers = np.interp(axis, means, locations)
+    return np.interp(axis, means, locations)
+
+
+def world_kernel(axis, sd):
+    centers = world_centers(axis, sd)
     log_kernel = -.5 * ((axis - centers[:, None]) / sd)**2
     kernel = np.exp(log_kernel - log_kernel.max(axis=1, keepdims=True))
     return kernel / kernel.sum(axis=1, keepdims=True)
 
 
 class WorldModel:
-    _scales = np.array([.5, 1., 2.])
-
-    @classmethod
-    def tail_margin(cls, world_sd):
-        widest = world_sd * cls._scales[-1]
+    @staticmethod
+    def tail_margin(world_sd):
+        widest = world_sd * SPREAD_SCALES[-1]
         # Allow for the location shift needed to preserve the mean, and the world tails.
         return widest**2 / 2 + 4 * widest
 
     def __init__(self, axis, world_sd):
         self.axis = axis
-        self.spreads = world_sd * self._scales
-        # A prior symmetric around world_sd in log spread.
-        self.log_prior = np.log([.25, .5, .25])[:, None, None]
+        self.spreads = world_sd * SPREAD_SCALES
+        self.log_prior = np.log(SPREAD_PRIOR)[:, None, None]
         self.kernels = np.stack([world_kernel(axis, sd) for sd in self.spreads])
 
 

@@ -5,18 +5,32 @@ import numpy as np
 
 from .bayesian_gaussian import infer_gaussian_posterior
 from .bayesian_grid import infer_grid_posterior
-from .bayesian_max_backup import Evaluation as E, Node, Noise, Settings, Tree
+from .bayesian_max_backup import ActionNode, Evaluation as E, Node, Noise, Settings, Tree
 
 
-def _random_tree(states, seed):
+def _random_tree(states, seed, chance=0.):
+    """Up to 4 actions per state; a chance action samples more worlds, some of them won or lost."""
     rng = random.Random(seed)
-    children = {0: []}
-    while len(children) < states:
-        parent = rng.choice([s for s in children if len(children[s]) < 4])
-        children[parent].append(len(children))
-        children[len(children)] = []
-    return Tree(tuple(Node(tuple(kids), E(rng.uniform(.1, .9), tuple(rng.uniform(-2, 2) for _ in kids)))
-                      for kids in children.values()))
+    actions, terminals = {0: []}, set()
+    while len(actions) + len(terminals) < states:
+        state = rng.choice([s for s in actions if len(actions[s]) < 4 or any(a[1] for a in actions[s])])
+        sampled = [a for a in actions[state] if a[1]]
+        if len(actions[state]) < 4 and (not sampled or rng.random() < .5):
+            action = ([], rng.random() < chance)
+            actions[state].append(action)
+        else:
+            action = rng.choice(sampled)
+        child = len(actions) + len(terminals)
+        action[0].append(child)
+        if action[1] and rng.random() < .2:
+            terminals.add(child)
+        else:
+            actions[child] = []
+    return Tree(tuple(
+        Node(evaluation=E(float(rng.random() < .5), exact_terminal=True)) if i in terminals else
+        Node(evaluation=E(rng.uniform(.1, .9), tuple(rng.uniform(-2, 2) for _ in actions[i])),
+             actions=tuple(ActionNode(*children, sampled=sampled) for children, sampled in actions[i]))
+        for i in range(states)))
 
 
 class GaussianBackupTest(unittest.TestCase):
@@ -40,6 +54,20 @@ class GaussianBackupTest(unittest.TestCase):
             root_errors.append(abs(got[0].mean - expected[0].mean))
         self.assertLess(np.median(errors), 1e-3)
         self.assertLess(max(root_errors), 1e-2)
+
+    def test_chance_worlds_and_drift_are_close_to_the_grid(self):
+        settings = Settings(Noise(.4, .4, chance_correlation=.5, deterministic_correlation=.7))
+        for seed in range(4):
+            tree = _random_tree(15, seed, chance=.4)
+            expected = infer_grid_posterior(tree, settings, value_bins=513, bias_bins=64)
+            got = infer_gaussian_posterior(tree, settings)
+            for g, e in zip(got.states, expected.states):
+                self.assertAlmostEqual(g.mean, e.mean, delta=5e-3)
+            for g, e in zip(got.action_world_sd, expected.action_world_sd):
+                for g_sd, e_sd in zip(g, e):
+                    self.assertEqual(g_sd is None, e_sd is None)
+                    if g_sd is not None:
+                        self.assertAlmostEqual(g_sd, e_sd, delta=1e-2)
 
 
 if __name__ == '__main__':
