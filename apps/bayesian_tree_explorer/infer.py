@@ -25,7 +25,8 @@ def run_inference(request):
     # Preserve the editor's saved settings in probability-point units at p = 0.5.
     shared_sd, node_sd, gap_scale, gap_sd = (4 * float(s[key]) for key in
                                            ('shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd'))
-    settings = Settings(Noise(shared_sd, node_sd), gap_scale, gap_sd)
+    noise = Noise(shared_sd, node_sd, float(s['chance_correlation']), float(s['deterministic_correlation']))
+    settings = Settings(noise, gap_scale, gap_sd)
     bins = int(s['bins'])
     start = time.perf_counter()
     posterior = infer_grid_posterior(tree, settings, value_bins=bins, bias_bins=bins, keep_distributions=True)

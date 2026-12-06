@@ -20,7 +20,7 @@ def _rescale(weights):
     return weights / peak
 
 
-def _bias_grid(observed, noise, bins, bounds):
+def _bias_grid(observed, noise, bins, bounds, drift):
     if not noise.shared_sd:
         return np.zeros((1, 1)), np.ones((1, 1))
     # For any fixed assignment of true values, b's conditional mean is in
@@ -32,9 +32,22 @@ def _bias_grid(observed, noise, bins, bounds):
     margin = 8 * (noise.shared_sd / total_sd) * error_sd
     lo, hi = bounds
     lower, upper = shrinkage * (mean - hi) - margin, shrinkage * (mean - lo) + margin
+    if drift:
+        # A drifted error sees only part of the readings, so also cover its prior.
+        lower, upper = min(lower, -8 * noise.shared_sd), max(upper, 8 * noise.shared_sd)
     bias = (lower + (np.arange(bins) + .5) * ((upper - lower) / bins))[:, None]
     log_weight = -.5 * (bias / noise.shared_sd)**2
     return bias, np.exp(log_weight - log_weight.max())
+
+
+def _drift_kernel(bias, shared_sd, rho):
+    """Row i: a successor's shared error given its state's error is bias[i]."""
+    if rho == 1 or not shared_sd:
+        return np.eye(len(bias))
+    b = bias.ravel()
+    log_kernel = -.5 * ((b - rho * b[:, None]) / (shared_sd * sqrt(1 - rho**2)))**2
+    kernel = np.exp(log_kernel - log_kernel.max(axis=1, keepdims=True))
+    return kernel / kernel.sum(axis=1, keepdims=True)
 
 
 class _Fork:
@@ -167,12 +180,19 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
 
 def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_distributions):
     values = _probability(axis)
-    bias, bias_weight = _bias_grid(list(readings.values()), settings.noise, bias_bins, bounds)
+    edges = [action for node in tree.nodes for action in node.actions]
+    sampled = any(action.sampled for action in edges)
+    noise = settings.noise
+    drifts = noise.shared_sd > 0 and (sampled and noise.chance_correlation < 1 or any(
+        not action.sampled for action in edges) and noise.deterministic_correlation < 1)
+    bias, bias_weight = _bias_grid(list(readings.values()), noise, bias_bins, bounds, drifts)
+    # Move messages between a successor's shared error and its state's.
+    chance_drift = _drift_kernel(bias, noise.shared_sd, noise.chance_correlation)
+    deterministic_drift = _drift_kernel(bias, noise.shared_sd, noise.deterministic_correlation)
     shape = (len(bias), len(axis))
     up, likelihoods, normalizers, worlds = {}, {}, {}, {}
     action_up = {}
-    model = WorldModel(axis, settings.world_sd) if any(
-        action.sampled for node in tree.nodes for action in node.actions) else None
+    model = WorldModel(axis, settings.world_sd) if sampled else None
     for i in reversed(tree.order):
         if i in terminals:
             continue
@@ -186,11 +206,12 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         messages = []
         for j, action in enumerate(node.actions):
             if action.sampled:
-                backup = WorldBackup(model, action.children, up, terminals)
+                backup = WorldBackup(model, action.children,
+                                     {c: chance_drift @ up[c] for c in action.children if c not in terminals}, terminals)
                 worlds[i, j] = backup
                 messages.append(np.broadcast_to(backup.upward, shape))
             else:
-                messages.append(up[action.children[0]])
+                messages.append(deterministic_drift @ up[action.children[0]])
         action_up[i] = messages
         if len(messages) > 1:
             fork = _Fork(axis, node, settings)
@@ -224,9 +245,9 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
                                    for j, (action, message) in enumerate(zip(node.actions, messages)))
         for j, (action, message) in enumerate(zip(node.actions, messages)):
             if action.sampled:
-                down.update((child, _rescale(m)) for child, m in worlds[i, j].downward(message))
+                down.update((child, _rescale(chance_drift.T @ m)) for child, m in worlds[i, j].downward(message))
             else:
-                down[action.children[0]] = _rescale(message)
+                down[action.children[0]] = _rescale(deterministic_drift.T @ message)
     ids = range(len(states))
     distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
                                        tuple(action_mass[i] for i in ids), tuple(axis.tolist()), terminals or None)
