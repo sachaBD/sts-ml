@@ -1,7 +1,7 @@
 """Tree, observations and settings for Bayesian max backup."""
 
 from dataclasses import dataclass, field
-from math import isclose, isfinite
+from math import isfinite
 
 
 @dataclass(frozen=True)
@@ -14,20 +14,16 @@ class Evaluation:
 
 @dataclass(frozen=True, init=False)
 class ActionNode:
-    outcomes: tuple[tuple[int, float], ...]  # (successor state ID, probability)
+    children: tuple[int, ...]
+    sampled: bool
 
-    def __init__(self, successor: int | None = None, *, outcomes: tuple[tuple[int, float], ...] | None = None):
-        if (successor is None) == (outcomes is None):
-            raise ValueError('specify either one successor or weighted outcomes')
-        weights = {}
-        for child, weight in ((successor, 1.),) if outcomes is None else outcomes:
-            if not isinstance(child, int) or not isfinite(weight) or weight <= 0:
-                raise ValueError('expected integer outcome IDs and positive finite probabilities')
-            weights[child] = weights.get(child, 0.) + weight
-        total = sum(weights.values())
-        if not isclose(total, 1.):
-            raise ValueError('outcome probabilities must sum to one')
-        object.__setattr__(self, 'outcomes', tuple((child, weight / total) for child, weight in weights.items()))
+    def __init__(self, *children: int, sampled: bool = False):
+        if not children or not all(isinstance(child, int) for child in children):
+            raise ValueError('expected at least one successor state ID')
+        if not sampled and len(children) != 1:
+            raise ValueError('a deterministic action has exactly one successor')
+        object.__setattr__(self, 'children', tuple(dict.fromkeys(children)))
+        object.__setattr__(self, 'sampled', sampled)
 
 
 @dataclass(frozen=True, init=False)
@@ -44,7 +40,7 @@ class Node:
 
     @property
     def children(self) -> tuple[int, ...]:
-        return tuple(child for action in self.actions for child, _ in action.outcomes)
+        return tuple(child for action in self.actions for child in action.children)
 
 
 @dataclass(frozen=True)
@@ -95,10 +91,11 @@ class Settings:
     noise: Noise
     logit_gap_scale: float = .40
     gap_sd: float = .80
+    world_sd: float = 1.
 
     def __post_init__(self):
-        if (not all(map(isfinite, (self.logit_gap_scale, self.gap_sd)))
-                or self.logit_gap_scale < 0 or self.gap_sd <= 0):
+        if (not all(map(isfinite, (self.logit_gap_scale, self.gap_sd, self.world_sd)))
+                or self.logit_gap_scale < 0 or self.gap_sd <= 0 or self.world_sd <= 0):
             raise ValueError('invalid inference settings')
 
 

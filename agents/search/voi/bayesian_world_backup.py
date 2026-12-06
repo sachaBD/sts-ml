@@ -1,0 +1,44 @@
+"""Likelihood messages between a chance action and its sampled worlds."""
+
+import numpy as np
+
+
+def world_kernel(axis, sd):
+    # Pick the location whose mean win probability is the action's value.
+    # Integrate the sigmoid under a Gaussian, then invert this monotone map.
+    points, weights = np.polynomial.hermite.hermgauss(24)
+    margin = sd**2 / 2
+    locations = np.linspace(axis[0] - margin, axis[-1] + margin, 2 * len(axis))
+    sample = locations[:, None] + np.sqrt(2.) * sd * points
+    log_weights = np.log(weights)
+    means = (np.logaddexp.reduce(log_weights - np.logaddexp(0., -sample), axis=1)
+             - np.logaddexp.reduce(log_weights - np.logaddexp(0., sample), axis=1))
+    centers = np.interp(axis, means, locations)
+    log_kernel = -.5 * ((axis - centers[:, None]) / sd)**2
+    kernel = np.exp(log_kernel - log_kernel.max(axis=1, keepdims=True))
+    return kernel / kernel.sum(axis=1, keepdims=True)
+
+
+class WorldBackup:
+    def __init__(self, kernel, axis, children, up, terminals):
+        self.kernel = kernel
+        self.terminals = terminals
+        self.log_terms = {}
+        for child in children:
+            if child in terminals:
+                signed = axis if terminals[child] else -axis
+                self.log_terms[child] = -np.logaddexp(0., -signed)
+            else:
+                likelihood = up[child] @ kernel.T
+                self.log_terms[child] = np.log(np.maximum(likelihood, np.finfo(float).tiny))
+        self.log_mass = sum(self.log_terms.values())
+        self.upward = np.exp(self.log_mass - self.log_mass.max())
+
+    def downward(self, outside):
+        with np.errstate(divide='ignore'):
+            log_outside = np.log(outside)
+        for child, own in self.log_terms.items():
+            if child not in self.terminals:
+                # The child's own evidence will be applied when forming its posterior.
+                context = log_outside + (self.log_mass - own)
+                yield child, np.exp(context - context.max()) @ self.kernel
