@@ -9,8 +9,11 @@ from agents.search.bayesian_tree.bayesian_max_backup import ActionNode, Evaluati
 
 def run_inference(request):
     def state(n):
-        evaluation = None if n['value'] is None else Evaluation(float(n['value']), tuple(map(float, n['logits'])),
-                                                             exact_terminal=n.get('exact_terminal', False))
+        value_logit = None if n.get('value_logit') is None else float(n['value_logit'])
+        evaluation = None if n['value'] is None else Evaluation(
+            float(n['value']), tuple(map(float, n['logits'])),
+            value_logit=value_logit, exact_terminal=bool(n.get('exact_terminal', False)),
+        )
         if 'actions' not in n:
             return Node(tuple(n['children']), evaluation)
         children = n['actions']
@@ -25,14 +28,17 @@ def run_inference(request):
     # Preserve the editor's saved settings in probability-point units at p = 0.5.
     shared_sd, node_sd, gap_scale, gap_sd = (4 * float(s[key]) for key in
                                            ('shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd'))
-    settings = Settings(Noise(shared_sd, node_sd), gap_scale, gap_sd)
+    world_sd = float(s.get('world_sd', Settings.world_sd))
+    settings = Settings(Noise(shared_sd, node_sd), gap_scale, gap_sd, world_sd=world_sd)
     bins = int(s['bins'])
     start = time.perf_counter()
     posterior = infer_grid_posterior(tree, settings, value_bins=bins, bias_bins=bins, keep_distributions=True)
     distributions = posterior.distributions
     return {'seconds': time.perf_counter() - start, 'grid': distributions.values, 'log_odds': distributions.log_odds,
-            'estimates': [asdict(e) | {'mass': mass} for e, mass in zip(posterior.states, distributions.states)],
-            'actions': [[asdict(e) | {'mass': mass, 'world_sd': sd} for e, mass, sd in zip(row, masses, spreads)]
+            'estimates': [None if e is None else asdict(e) | {'mass': mass}
+                          for e, mass in zip(posterior.states, distributions.states)],
+            'actions': [[None if e is None else asdict(e) | {'mass': mass, 'world_sd': sd}
+                         for e, mass, sd in zip(row, masses, spreads)]
                         for row, masses, spreads in zip(posterior.actions, distributions.actions, posterior.action_world_sd)]}
 
 

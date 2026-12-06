@@ -3,6 +3,8 @@
 Build a tree of states, actions, and chance particles and inspect the Bayesian grid backup posterior.
 Inference runs in the browser via Pyodide + NumPy directly from `agents/search/bayesian_tree/bayesian_*.py` and `infer.py` (no backend).
 
+Tree text supports `v=win` / `v=loss` for exact terminals, `world_sd` in `settings`, and optional `# <label>` suffixes on any state or action line (e.g. `action=chance logit=0.8 # Pommel Strike`).
+
 Rebuild and serve from the repo root (bundles `build/voi-wasm/pyodide` if present, otherwise uses the Pyodide CDN):
 
 ```sh
