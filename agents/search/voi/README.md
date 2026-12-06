@@ -10,8 +10,8 @@ successor and inherits its value. `Node((1, 2), evaluation)` is shorthand for
 
 `bayesian_grid.infer_grid_posterior` uses a fixed log-odds grid. It needs
 an evaluated root. Its noise and gap settings are in log-odds, while
-means and SDs are in win probability. Exact terminals are supported on
-forced chains only. The explorer uses this solver; live search does not.
+means and SDs are in win probability. Exact terminals may sit anywhere in
+the tree. The explorer uses this solver; live search does not.
 
 Chance actions still take the weighted average of their listed outcomes
 in win probability. Their weights are fixed; an outcome is not a draw
