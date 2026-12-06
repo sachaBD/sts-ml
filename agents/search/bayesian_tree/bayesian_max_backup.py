@@ -80,10 +80,13 @@ class Tree:
 class Noise:
     shared_sd: float
     node_sd: float
+    chance_correlation: float = 1.  # between a state's shared error and each sampled world's
 
     def __post_init__(self):
         if not isfinite(self.shared_sd) or not isfinite(self.node_sd) or self.shared_sd < 0 or self.node_sd <= 0:
             raise ValueError('invalid noise scales')
+        if not 0 <= self.chance_correlation <= 1:
+            raise ValueError('chance correlation must be in [0, 1]')
 
 
 @dataclass(frozen=True)

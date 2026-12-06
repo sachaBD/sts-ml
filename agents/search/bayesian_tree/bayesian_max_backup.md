@@ -13,9 +13,22 @@ estimate. At every observed state:
 logit(v) = theta + b + n
 ```
 
-`b` is a shared Gaussian error for the tree. Each state has its own
+`b` is a shared Gaussian error with SD `shared_sd`. Each state has its own
 independent Gaussian error `n`. The root prior is flat in `theta`, so
 the root needs an evaluation.
+
+A deterministic action keeps its state's `b`. Each sampled world of a
+chance action draws its own:
+
+```
+b_world = rho * b_state + eta,    eta ~ N(0, (1 - rho^2) * shared_sd^2)
+```
+
+`rho` is `chance_correlation`. Every `b` keeps SD `shared_sd`. Worlds of
+the same action are `rho^2`-correlated with each other. With `rho = 1`
+the whole tree shares one `b`; with `rho = 0` each world's subtree has
+an independent one. In StS, turn ends are chance actions, so this lets
+evaluator error fade across turns.
 
 At a decision state, take the max over the true action values. Log-odds
 preserves their order. The winning action inherits the state's value;

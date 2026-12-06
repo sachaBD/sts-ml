@@ -127,11 +127,12 @@
   <section>
     <details>
       <summary>Settings</summary>
-      <p class="hint">Noise and gap settings are shown in probability-point units at v = 0.5.</p>
+      <p class="hint">Noise and gap settings are shown in probability-point units at v = 0.5; chance_correlation is unitless.</p>
       <div class="row"><span>shared_sd</span><input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></div>
       <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></div>
       <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></div>
       <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
+      <div class="row" title="Correlation between a state's shared error and each of its sampled worlds' (1 = one error for the whole tree)"><span>chance_correlation</span><input type="number" id="chance_correlation" step="0.05" min="0" max="1" value="1.00"></div>
       <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
     </details>
   </section>
@@ -139,7 +140,7 @@
 <!-- browser runtime -->
 <script>
 const DEFAULT_LOGIT = 1.0;
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'chance_correlation', 'bins'];
 const $ = id => document.getElementById(id);
 const fmt = (x, d = 3) => x.toFixed(d);
 const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
