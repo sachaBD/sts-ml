@@ -51,14 +51,17 @@ def _drift_kernel(bias, shared_sd, rho):
     return kernel / kernel.sum(axis=1, keepdims=True)
 
 
+def _fork_logits(node):
+    return node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
+
+
 class _Fork:
-    def __init__(self, axis, node, settings):
+    def __init__(self, axis, logits, settings):
         gap = axis[:, None] - axis
         # A losing action integrates up to the winner, with a half cell at the tie.
         self.quadrature = np.tril(np.ones_like(gap), -1) + .5 * np.eye(len(axis))
         self.gap = np.maximum(0., gap)
         self.sd = settings.gap_sd
-        logits = node.evaluation.logits if node.evaluation is not None else (0.,) * len(node.actions)
         self.centers = settings.logit_gap_scale * np.asarray(logits)
 
     def winners(self, child_weights):
@@ -92,6 +95,13 @@ class _Fork:
                 result[others[j]] += (prefix[j] * suffix) @ kernels[j]
                 suffix = suffix * messages[j]
         return result
+
+
+@dataclass(frozen=True, eq=False)
+class Grid:
+    log_odds: np.ndarray  # value bin centers
+    bias: np.ndarray  # shared error bin centers, as a column
+    bias_weight: np.ndarray  # the shared error's prior at those centers, as a column
 
 
 @dataclass(frozen=True)
@@ -146,8 +156,12 @@ def _log_odds_reading(evaluation):
 
 
 def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 257,
-                         bias_bins: int = 128, keep_distributions: bool = False) -> GridPosterior:
-    """Noise and gaps in log-odds; action averages and summaries in probability."""
+                         bias_bins: int = 128, keep_distributions: bool = False,
+                         grid: Grid | None = None) -> GridPosterior:
+    """Noise and gaps in log-odds; action averages and summaries in probability.
+
+    Without a grid, the grid covers the tree's readings with value_bins by bias_bins cells.
+    """
     if value_bins < 2 or bias_bins < 2:
         raise ValueError('expected at least two bins per grid axis')
     if tree.nodes[0].evaluation is None:
@@ -170,14 +184,21 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
                              tuple((None,) * len(row) for row in actions))
     readings = {i: _log_odds_reading(node.evaluation) for i, node in enumerate(tree.nodes)
                 if node.evaluation is not None and i not in terminals}
+    if grid is not None:
+        return _infer(tree, settings, readings, terminals, grid, keep_distributions)
     center = readings[0]
     margin = 8 * hypot(settings.noise.shared_sd, settings.noise.node_sd)
     if sampled_children:
         margin = max(margin, WorldModel.tail_margin(settings.world_sd))
     radius = max(12., max(abs(reading - center) for reading in readings.values()) + margin)
     axis = center + ((np.arange(value_bins) + .5) / value_bins - .5) * (2 * radius)
-    return _infer(tree, settings, readings, terminals, axis, (center - radius, center + radius), bias_bins,
-                  keep_distributions)
+    noise = settings.noise
+    edges = [action for node in tree.nodes for action in node.actions]
+    drifts = noise.shared_sd > 0 and (sampled_children and noise.chance_correlation < 1 or any(
+        not action.sampled for action in edges) and noise.deterministic_correlation < 1)
+    bias, bias_weight = _bias_grid(list(readings.values()), noise, bias_bins, (center - radius, center + radius),
+                                   drifts)
+    return _infer(tree, settings, readings, terminals, Grid(axis, bias, bias_weight), keep_distributions)
 
 
 # Exact inference with shared states conditions on each shared state's value.
@@ -252,14 +273,11 @@ def _dominators(tree):
     return {i: max(dominators[i] - {i}, key=lambda d: len(dominators[d])) for i in tree.order[1:]}
 
 
-def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_distributions):
+def _infer(tree, settings, readings, terminals, grid, keep_distributions):
+    axis, bias, bias_weight = grid.log_odds, grid.bias, grid.bias_weight
     values = _probability(axis)
-    edges = [action for node in tree.nodes for action in node.actions]
-    sampled = any(action.sampled for action in edges)
+    sampled = any(action.sampled for node in tree.nodes for action in node.actions)
     noise = settings.noise
-    drifts = noise.shared_sd > 0 and (sampled and noise.chance_correlation < 1 or any(
-        not action.sampled for action in edges) and noise.deterministic_correlation < 1)
-    bias, bias_weight = _bias_grid(list(readings.values()), noise, bias_bins, bounds, drifts)
     # Move messages between a successor's shared error and its state's.
     chance_drift = _drift_kernel(bias, noise.shared_sd, noise.chance_correlation)
     deterministic_drift = _drift_kernel(bias, noise.shared_sd, noise.deterministic_correlation)
@@ -313,7 +331,8 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         action_up[i] = messages
         if len(messages) > 1:
             labels = _union(messages)
-            mass, normalizers[i] = _Fork(axis, node, settings).upward([m.aligned(labels) for m in messages])
+            fork = _Fork(axis, _fork_logits(node), settings)
+            mass, normalizers[i] = fork.upward([m.aligned(labels) for m in messages])
             mass = _Message(mass, labels)
         else:
             mass = messages[0] if messages else _Message(np.ones(shape))
@@ -338,7 +357,7 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         context = _product((outside, _Message(likelihoods[i] / normalizers.get(i, 1.))))
         if len(node.actions) > 1:
             labels = _union((context, *action_up[i]))
-            priors = _Fork(axis, node, settings).downward(context.aligned(labels),
+            priors = _Fork(axis, _fork_logits(node), settings).downward(context.aligned(labels),
                                                           [m.aligned(labels) for m in action_up[i]])
             priors = [_Message(prior, labels).summed(m.labels) for prior, m in zip(priors, action_up[i])]
         else:
