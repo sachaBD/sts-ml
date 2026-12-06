@@ -13,15 +13,17 @@ as `environments/combat/fight_start.hpp` builds it. Save writes every row, keeps
 replace a file unless confirmed, and refuses starts the simulator could not build.
 
 Edits live in `environments/combat/start_edits.py`; a new kind of edit is one function there and one control in
-`editor.html`. The server holds the open file, so seeds are never rounded by JavaScript.
+`editor.js`. The server holds the open file, so seeds are never rounded by JavaScript.
 
-The address bar holds the selected fight's values (`start_url.py`), e.g. `?encounter=CHAMP&hp=40&deck=BASH+*2,INFLAME`.
-Opening such a link selects that fight, or adds it; fields a link leaves out come from the starter fight. **Browse…**
-lists folders and `.jsonl` files on the server's machine, starting in this checkout's `runs/` (`--runs`).
+The address bar holds the selected fight's values (`start_url.py`), e.g. `?encounter=CHAMP&hp=40&deck=BASH+*2,INFLAME`,
+with `#turn` when viewing the Turn tab. Opening such a link selects that fight, or adds it; fields a link leaves out
+come from the starter fight. **Browse…** lists folders and `.jsonl` files on the server's machine, starting in this
+checkout's `runs/` (`--runs`).
 
-**Build turn →** (`/turn?fight=N`) sets up a player turn on the selected fight: the fight's first turn as drawn, then
-edited — turn number, the Ironclad's HP, block, energy and statuses, the cards in hand, draw pile (top first), discard
-and exhaust, and each monster's HP, block, intent and statuses. The turn is kept on the fight's row as `turn`
-(`environments/combat/turn_state.hpp`) and saved with the file; **Reset to drawn** drops it. The page runs
-`build/main/apps/fight_editor/fight_editor_turn` (`cmake --build build/main --target fight_editor_turn`;
-`--turn-builder` for another binary).
+The **Fight start** and **Turn** tabs share the same file bar and fight list. The **Turn** tab sets up a player turn on
+the selected fight: the fight's first turn as drawn, then edited — turn number, the Ironclad's HP, block, energy and
+statuses, the cards in hand, draw pile (top first), discard and exhaust, and each monster's HP, block, intent and
+statuses. Editing the fight start keeps any custom turn synchronized (HP, deck cards, bottled cards, relic effects, and
+encounter monsters). The turn is kept on the fight's row as `turn` (`environments/combat/turn_state.hpp`) and saved
+with the file; **Reset to drawn** drops it. The tab runs `build/main/apps/fight_editor/fight_editor_turn`
+(`cmake --build build/main --target fight_editor_turn`; `--turn-builder` for another binary).
