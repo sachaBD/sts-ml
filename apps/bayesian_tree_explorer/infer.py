@@ -1,4 +1,4 @@
-"""Run Bayesian grid inference for a JSON tree explorer request."""
+"""Run Bayesian tree inference for a JSON tree explorer request: the grid backup or its Gaussian approximation."""
 
 from dataclasses import asdict
 import time
@@ -29,7 +29,15 @@ def run_inference(request):
     settings = Settings(noise, gap_scale, gap_sd)
     bins = int(s['bins'])
     start = time.perf_counter()
-    posterior = infer_grid_posterior(tree, settings, value_bins=bins, bias_bins=bins, keep_distributions=True)
+    solver = s.get('solver', 'grid')
+    if solver == 'gaussian':
+        # Imported here: it needs SciPy, which the browser build loads only for this solver.
+        from agents.search.bayesian_tree.bayesian_gaussian import infer_gaussian_posterior
+        posterior = infer_gaussian_posterior(tree, settings, keep_distributions=True, value_bins=bins)
+    elif solver == 'grid':
+        posterior = infer_grid_posterior(tree, settings, value_bins=bins, bias_bins=bins, keep_distributions=True)
+    else:
+        raise ValueError(f'unknown solver {solver!r}')
     distributions = posterior.distributions
     return {'seconds': time.perf_counter() - start, 'grid': distributions.values, 'log_odds': distributions.log_odds,
             'estimates': [asdict(e) | {'mass': mass} for e, mass in zip(posterior.states, distributions.states)],

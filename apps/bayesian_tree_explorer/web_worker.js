@@ -32,6 +32,7 @@ function runtime() {
 
 async function run(request) {
   const pyodide = await runtime();
+  if (request.settings.solver === 'gaussian') await pyodide.loadPackage('scipy');
   pyodide.globals.set('request_json', JSON.stringify(request));
   return JSON.parse(pyodide.runPython('json.dumps(handle_request(json.loads(request_json)))'));
 }

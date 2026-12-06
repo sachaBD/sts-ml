@@ -39,9 +39,11 @@ class GaussianBackupTest(unittest.TestCase):
         for shared_sd in (0., .4):
             settings = Settings(Noise(shared_sd, .4))
             expected = infer_grid_posterior(tree, settings).states
-            for got, want in zip(infer_gaussian_posterior(tree, settings).states, expected):
+            result = infer_gaussian_posterior(tree, settings, keep_distributions=True)
+            for got, want, mass in zip(result.states, expected, result.distributions.states):
                 self.assertAlmostEqual(got.mean, want.mean, places=6)
                 self.assertAlmostEqual(got.sd, want.sd, places=6)
+                self.assertAlmostEqual(np.dot(mass, result.distributions.values), got.mean, places=3)
 
     def test_choices_are_close_to_the_grid(self):
         settings = Settings(Noise(.4, .4))
