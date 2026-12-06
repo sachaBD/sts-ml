@@ -33,11 +33,11 @@
   #posterior-plot .bins { fill: var(--accent-soft); stroke: var(--accent); stroke-width: .4; }
   #posterior-plot .mean { stroke: var(--accent); stroke-dasharray: 4 3; }
   #posterior-plot .axis { stroke: var(--line); }
-  input[type=number] {
+  input[type=number], select {
     width: 84px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
     font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
   }
-  input[type=number]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  input[type=number]:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   input[type=range] { flex: 1; accent-color: var(--accent); }
   button {
     padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff;
@@ -140,14 +140,19 @@
       <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
       <div class="row" title="Correlation between a state's shared error and each of its sampled worlds' (1 = one error for the whole tree)"><span>chance_correlation</span><input type="number" id="chance_correlation" step="0.05" min="0" max="1" value="1.00"></div>
       <div class="row" title="Correlation between a state's shared error and its deterministic successor's (1 = no drift)"><span>deterministic_correlation</span><input type="number" id="deterministic_correlation" step="0.05" min="0" max="1" value="1.00"></div>
-      <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
+      <div class="row" title="grid: exact on the grid. gaussian: a Gaussian per state, fitted by expectation propagation; needs an NN value at every state except won or lost worlds, and no links"><span>solver</span><select id="solver"><option value="grid">grid</option><option value="gaussian">gaussian</option></select></div>
+      <div class="row" title="Grid cells per axis; for the gaussian solver, only the plot's bins"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
     </details>
   </section>
 </aside>
 <!-- browser runtime -->
 <script>
 const DEFAULT_LOGIT = 1.0;
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'chance_correlation', 'deterministic_correlation', 'bins'];
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'chance_correlation', 'deterministic_correlation', 'bins', 'solver'];
+const SOLVERS = ['grid', 'gaussian'];
+// Every setting is a number except the solver's name.
+const settingValue = k => k === 'solver' ? $(k).value : parseFloat($(k).value);
+const validSetting = (k, x) => k === 'solver' ? SOLVERS.includes(x) : SETTINGS.includes(k) && Number.isFinite(parseFloat(x));
 const $ = id => document.getElementById(id);
 const fmt = (x, d = 3) => x.toFixed(d);
 const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
@@ -177,7 +182,7 @@ function syncUrl() {
 
 function loadUrl() {
   const query = new URLSearchParams(location.search);
-  for (const k of SETTINGS) if (query.has(k)) $(k).value = query.get(k);
+  for (const k of SETTINGS) if (query.has(k) && validSetting(k, query.get(k))) $(k).value = query.get(k);
   if (!query.has('tree')) return;
   try {
     const result = deserialize(query.get('tree'));
@@ -204,7 +209,7 @@ async function infer() {
       actions: nodes[id].children.map(a => outcomes(a).map(c => index[c])),
       sampled: nodes[id].children.map(a => !!nodes[a].sampled),
       logits: observed(id) ? nodes[id].children.map(a => nodes[a].logit) : null})),
-    settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
+    settings: Object.fromEntries(SETTINGS.map(k => [k, settingValue(k)])),
   };
   setStatus('inferring…', 'busy');
   $('tree').classList.add('busy-tree');
@@ -320,7 +325,8 @@ function renderTree() {
 function renderPosterior() {
   const e = posteriorCurrent && estimates[selected];
   const node = nodes[selected];
-  $('posterior-title').textContent = node ? `Posterior grid · ${node.action ? 'Action' : 'State'} #${selected}` : 'Posterior grid';
+  const label = $('solver').value === 'gaussian' ? 'Gaussian posterior' : 'Posterior grid';
+  $('posterior-title').textContent = node ? `${label} · ${node.action ? 'Action' : 'State'} #${selected}` : label;
   const plot = $('posterior-plot');
   const hint = $('posterior-hint');
   const spread = $('posterior-world-sd');
@@ -452,7 +458,7 @@ function deserialize(text) {
     if (head === 'settings') {
       for (const pair of rest) {
         const [k, x] = pair.split('=');
-        if (!SETTINGS.includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad setting ${pair}`);
+        if (!validSetting(k, x)) fail(`bad setting ${pair}`);
         settings[k] = x;
       }
       return;

@@ -11,9 +11,9 @@ from functools import cache
 from math import pi, sqrt
 
 import numpy as np
-from scipy.special import log_ndtr
+from scipy.special import log_ndtr, ndtr
 
-from .bayesian_grid import GridPosterior, _log_odds_reading
+from .bayesian_grid import GridDistributions, GridPosterior, _log_odds_reading
 from .bayesian_max_backup import Estimate, Settings, Tree
 from .bayesian_world_backup import SPREAD_PRIOR, SPREAD_SCALES, world_centers
 
@@ -249,10 +249,14 @@ def _drift(message, rho, shared_sd, *, down):
                      shift[keep] - link * shift[gone])
 
 
-def infer_gaussian_posterior(tree: Tree, settings: Settings, *, sweeps: int = 30,
-                             tolerance: float = 1e-6) -> GridPosterior:
+def infer_gaussian_posterior(tree: Tree, settings: Settings, *, sweeps: int = 30, tolerance: float = 1e-6,
+                             keep_distributions: bool = False, value_bins: int = 257) -> GridPosterior:
     """Approximately the posterior of `infer_grid_posterior`, for trees whose states all have an NN
-    reading, except exact terminals sampled by a chance action."""
+    reading, except exact terminals sampled by a chance action.
+
+    With `keep_distributions`, each Gaussian is also given as its mass in `value_bins` log-odds bins
+    that cover every belief.
+    """
     nodes = tree.nodes
     terminals = {c: nodes[c].evaluation.value for node in nodes for action in node.actions if action.sampled
                  for c in action.children if nodes[c].evaluation is not None and nodes[c].evaluation.exact_terminal}
@@ -350,11 +354,24 @@ def infer_gaussian_posterior(tree: Tree, settings: Settings, *, sweeps: int = 30
 
     estimates = {i: _summarize(posterior[i]) for i in states}
     estimates.update((i, Estimate(value, 0.)) for i, value in terminals.items())
+    ids = range(len(nodes))
+    distributions = None
+    if keep_distributions:
+        values = {key: (mean[0], sqrt(cov[0, 0])) for key, (mean, cov) in
+                  ((key, belief.moments()) for key, belief in (*posterior.items(), *action_posterior.items()))}
+        lo = min(mean - 6 * sd for mean, sd in values.values())
+        hi = max(mean + 6 * sd for mean, sd in values.values())
+        bin_edges = np.linspace(lo, hi, value_bins + 1)
+        axis = (bin_edges[1:] + bin_edges[:-1]) / 2
+        mass = {key: tuple(np.diff(ndtr((bin_edges - mean) / sd)).tolist()) for key, (mean, sd) in values.items()}
+        distributions = GridDistributions(
+            tuple((1. / (1. + np.exp(-axis))).tolist()), tuple(mass.get(i, ()) for i in ids),
+            tuple(tuple(mass[edge] for edge in edges.get(i, ())) for i in ids), tuple(axis.tolist()), terminals or None)
     return GridPosterior(
-        tuple(estimates[i] for i in range(len(nodes))),
-        tuple(tuple(_summarize(action_posterior[edge]) for edge in edges.get(i, ())) for i in range(len(nodes))),
-        None,
-        tuple(tuple(world_sd.get(edge) for edge in edges.get(i, ())) for i in range(len(nodes))))
+        tuple(estimates[i] for i in ids),
+        tuple(tuple(_summarize(action_posterior[edge]) for edge in edges.get(i, ())) for i in ids),
+        distributions,
+        tuple(tuple(world_sd.get(edge) for edge in edges.get(i, ())) for i in ids))
 
 
 def _usable(outside, action, readings, drift):

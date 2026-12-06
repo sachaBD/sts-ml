@@ -16,6 +16,7 @@ PYTHON_SOURCES = (
     'agents/search/bayesian_tree/bayesian_max_backup.py',
     'agents/search/bayesian_tree/bayesian_world_backup.py',
     'agents/search/bayesian_tree/bayesian_grid.py',
+    'agents/search/bayesian_tree/bayesian_gaussian.py',
     'apps/bayesian_tree_explorer/infer.py',
 )
 
