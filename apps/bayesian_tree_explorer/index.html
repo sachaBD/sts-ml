@@ -94,6 +94,7 @@
   <section id="posterior">
     <h2 id="posterior-title">Posterior grid</h2>
     <p id="posterior-hint" class="hint" role="status"></p>
+    <button id="retry-inference" type="button" hidden>Retry inference</button>
     <svg id="posterior-plot" viewBox="0 0 280 108" role="img" hidden></svg>
   </section>
 
@@ -172,6 +173,7 @@ function loadUrl() {
 async function infer() {
   const mine = ++seq;
   posteriorCurrent = false;
+  $('retry-inference').hidden = true;
   syncUrl();
   if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
   const cards = Object.values(nodes);
@@ -192,7 +194,11 @@ async function infer() {
   render();
   let body;
   try { body = await browserInfer(request); }
-  catch (e) { body = {error: String(e)}; }
+  catch (e) {
+    if (mine !== seq) return;
+    $('retry-inference').hidden = false;
+    body = {error: e.message || String(e)};
+  }
   if (mine !== seq) return;
   $('tree').classList.remove('busy-tree');
   if (body.estimates) {
@@ -535,6 +541,7 @@ $('tree').addEventListener('click', ev => {
 $('add-logit').oninput = $('add-value').oninput = validateAdd;
 for (const id of ['add-logit', 'add-value']) $(id).onkeydown = ev => { if (ev.key === 'Enter') addNode(); };
 $('add-button').onclick = addNode;
+$('retry-inference').onclick = infer;
 
 function setField(field, x, id = selected) {
   if (field === 'value' ? x === undefined : !Number.isFinite(x)) { renderPanel(); return; }
