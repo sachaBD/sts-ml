@@ -74,11 +74,12 @@ nav li.selected .badge { background: rgba(255,255,255,.18); color: #fff; }
 .problems { background: #fbeceb; border-color: #f0c4c0; color: var(--bad); }
 .problems ul { margin: 0; padding-left: 18px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 12px; }
-label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); }
+label { display: grid; gap: 2px; font-size: 11px; color: var(--muted); min-width: 0; }
 input, select, button {
   font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
   background: #fff; color: var(--ink);
 }
+input, select { max-width: 100%; min-width: 0; }
 input[type=number] { width: 100%; }
 button { cursor: pointer; background: var(--chip); }
 button:hover:not(:disabled) { border-color: var(--muted); }

@@ -223,8 +223,8 @@ function renderWorkspaceBar(f) {
   if (!f) return;
   $('tab-start').setAttribute('aria-selected', String(tab === 'start'));
   $('tab-turn').setAttribute('aria-selected', String(tab === 'turn'));
-  $('tab-start').replaceChildren('Fight start', f.problems.length ? h('span', {class: 'badge bad'}, f.problems.length) : null);
-  $('tab-turn').replaceChildren('Turn', f.turn ? h('span', {class: 'badge accent'}, 'custom') : null);
+  $('tab-start').replaceChildren(...absent(['Fight start', f.problems.length ? h('span', {class: 'badge bad'}, f.problems.length) : null]));
+  $('tab-turn').replaceChildren(...absent(['Turn', f.turn ? h('span', {class: 'badge accent'}, 'custom') : null]));
   const actions = [];
   if (tab === 'turn') {
     const label = f.problems.length ? 'fix fight start first' : (f.turn ? 'custom turn saved' : 'first turn as drawn');
