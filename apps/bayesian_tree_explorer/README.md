@@ -1,6 +1,9 @@
 # Bayesian tree explorer
 
 Build a tree of states, actions, and chance particles and inspect the Bayesian grid backup posterior.
+
+To add a transposition, select an action and **Link** it to an existing state. In the tree text, `link=N` on an action line
+names the state by the card number it gets when the text is loaded.
 Inference runs in the browser via Pyodide + NumPy directly from `agents/search/bayesian_tree/bayesian_*.py` and `infer.py` (no backend).
 
 Rebuild and serve from the repo root (bundles `build/voi-wasm/pyodide` if present, otherwise uses the Pyodide CDN):

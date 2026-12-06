@@ -45,16 +45,15 @@ class Node:
 
 @dataclass(frozen=True)
 class Tree:
-    nodes: tuple[Node, ...]  # Indexed state nodes; their actions are stored in logit order.
+    # Indexed states; their actions are stored in logit order. Actions may share a successor (a transposition).
+    nodes: tuple[Node, ...]
     order: tuple[int, ...] = field(init=False, repr=False)
 
     def __post_init__(self):
         if not self.nodes:
             raise ValueError('expected a root at node 0')
-        order = [0]
-        seen = {0}
-        for node_id in order:
-            node = self.nodes[node_id]
+        indegree = [0] * len(self.nodes)
+        for node in self.nodes:
             if node.evaluation is not None:
                 value, logits = node.evaluation.value, node.evaluation.logits
                 if len(logits) != len(node.actions) or not all(map(isfinite, (value, *logits))):
@@ -65,14 +64,22 @@ class Tree:
                 if node.evaluation.exact_terminal and (node.actions or value not in (0., 1.) or reading is not None):
                     raise ValueError('an exact terminal must be a win or loss with no actions or value logit')
             for child in node.children:
-                if not 0 <= child < len(self.nodes) or child in seen:
-                    raise ValueError('expected a tree without cycles or shared children')
+                if not 0 <= child < len(self.nodes):
+                    raise ValueError('unknown successor state')
                 if node.evaluation is None and self.nodes[child].evaluation is not None:
                     raise ValueError('evaluated node below an unevaluated node')
-                seen.add(child)
-                order.append(child)
+                indegree[child] += 1
+        if indegree[0]:
+            raise ValueError('the root cannot be a successor')
+        # Parents before children; a state shared by several actions is listed once.
+        order = [0]
+        for node_id in order:
+            for child in self.nodes[node_id].children:
+                indegree[child] -= 1
+                if not indegree[child]:
+                    order.append(child)
         if len(order) != len(self.nodes):
-            raise ValueError('unreachable nodes')
+            raise ValueError('expected every state reachable from the root, without cycles')
         object.__setattr__(self, 'order', tuple(order))
 
 

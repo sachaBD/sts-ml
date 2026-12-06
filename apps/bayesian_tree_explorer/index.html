@@ -74,6 +74,8 @@
   .mu, .sd { font-size: 15px; font-weight: 600; }
   .delta { font-size: 11px; } .up { fill: var(--up); } .down { fill: var(--down); } .new { fill: var(--muted); }
   .edge { fill: none; stroke: #c3cbd8; stroke-width: 1.5; }
+  .edge.link { stroke: var(--accent); stroke-dasharray: 6 4; }
+  #edit-links .row > span { width: auto; flex: 1; }
   .chip rect { fill: #fff; stroke: var(--line); } .chip text { font-size: 11px; fill: var(--muted); }
 </style>
 </head>
@@ -104,6 +106,10 @@
     <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
     <div class="row" id="edit-logit-row"><span>logit</span><input type="number" id="edit-logit" step="0.1"></div>
     <div class="row" id="edit-sampled-row"><label><input id="edit-sampled" type="checkbox"> Sampled worlds</label></div>
+    <div id="edit-link-section">
+      <div class="row" title="Lead this action to an existing state (a transposition)"><span>link</span><input type="number" id="edit-link" min="0" step="1" placeholder="state #"><button id="add-link" type="button">Link</button></div>
+      <div id="edit-links"></div>
+    </div>
     <div id="state-logits" hidden>
       <h2>Action logits</h2>
       <div id="state-logit-fields"></div>
@@ -149,6 +155,11 @@ const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
 const readValue = text => text.trim() === '' ? null : (isValue(parseFloat(text)) ? parseFloat(text) : undefined);
 const observed = id => !!nodes[id] && !nodes[id].action && nodes[id].value !== null;
 const parentState = n => nodes[n.parent]?.action ? nodes[n.parent].parent : n.parent;
+// An action's outcomes are the particles it owns plus existing states it links to (transpositions).
+const outcomes = a => [...nodes[a].children, ...(nodes[a].links ?? [])];
+const linkers = id => Object.values(nodes).filter(n => n.links?.includes(id)).map(n => n.id);
+const reaches = (state, target) => state === target
+  || nodes[state].children.some(a => outcomes(a).some(c => reaches(c, target)));
 
 // State cards carry observations, action cards carry policy logits.
 let nodes = {}, nextId = 0, selected = null;
@@ -182,14 +193,15 @@ async function infer() {
   if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
   const cards = Object.values(nodes);
   const problems = cards.flatMap(n => n.action
-    ? (observed(n.parent) && n.logit === null ? [`Action #${n.id} needs a logit`] : [])
+    ? [...(observed(n.parent) && n.logit === null ? [`Action #${n.id} needs a logit`] : []),
+       ...(n.links ?? []).filter(t => observed(t) && !observed(n.parent)).map(t => `#${t} is observed under an unobserved state`)]
     : (n.parent !== null && n.value !== null && !observed(parentState(n)) ? [`#${n.id} is observed under an unobserved state`] : []));
   if (problems.length) { setStatus(problems.join(' · '), 'bad'); render(); return; }
   const order = cards.filter(n => !n.action).map(n => n.id);
   const index = Object.fromEntries(order.map((id, i) => [id, i]));
   const request = {
     nodes: order.map(id => ({value: nodes[id].value,
-      actions: nodes[id].children.map(a => nodes[a].children.map(c => index[c])),
+      actions: nodes[id].children.map(a => outcomes(a).map(c => index[c])),
       sampled: nodes[id].children.map(a => !!nodes[a].sampled),
       logits: observed(id) ? nodes[id].children.map(a => nodes[a].logit) : null})),
     settings: Object.fromEntries(SETTINGS.map(k => [k, parseFloat($(k).value)])),
@@ -238,11 +250,21 @@ function delta(e, p, key, x, anchor) {
   return `<text x="${x}" y="64" class="delta ${d > 0 ? 'up' : 'down'}" text-anchor="${anchor}">${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}</text>`;
 }
 
-function canDelete(id) {
-  const n = nodes[id];
-  const parent = nodes[n?.parent];
-  return !!n && (!parent?.action || parent.children.length > 1);
+function subtree(id) {
+  return [id, ...nodes[id].children.flatMap(subtree)];
 }
+
+// A linked state must outlive its links, and an action keeps at least one outcome.
+function deleteBlocker(id) {
+  const n = nodes[id];
+  if (!n) return 'Nothing selected';
+  const parent = nodes[n.parent];
+  if (parent?.action && outcomes(n.parent).length < 2) return 'Delete the parent action to remove its only outcome';
+  const inside = new Set(subtree(id));
+  const outside = [...inside].flatMap(linkers).filter(a => !inside.has(a));
+  return outside.length ? `Linked from action #${outside[0]}; remove that link first` : null;
+}
+const canDelete = id => !deleteBlocker(id);
 
 function renderTree() {
   const svg = $('tree');
@@ -261,11 +283,17 @@ function renderTree() {
     edges += `<g class="chip"><rect x="${cx - cw / 2}" y="${my - 10}" width="${cw}" height="20" rx="10"/>`
            + `<text x="${cx}" y="${my + 4}" text-anchor="middle">${label}</text></g>`;
   }
+  for (const id of ids) for (const t of nodes[id].links ?? []) {
+    const x1 = X(id) + W / 2, y1 = Y(id) + cardHeight, x2 = X(t) + W / 2, y2 = Y(t), my = (y1 + y2) / 2;
+    edges += `<path class="edge link" d="M${x1},${y1} C${x1},${my + GY / 2} ${x2},${y2 - GY / 2} ${x2},${y2}"><title>Action #${id} also leads to state #${t}</title></path>`;
+  }
   for (const id of ids) {
     const n = nodes[id], e = estimates[id], p = previous[id];
     const label = n.sampled ? 'Chance' : n.action ? 'Action' : 'State';
-    const detail = n.action ? `${n.children.length} ${n.children.length === 1 ? 'particle' : 'particles'}` : n.value === null ? 'unobserved' : 'v ' + fmt(n.value, 2);
+    const worlds = n.sampled ? outcomes(id).length : 0, paths = n.action ? 0 : linkers(id).length + 1;
+    const detail = n.action ? (worlds ? `${worlds} ${worlds === 1 ? 'world' : 'worlds'}` : '') : n.value === null ? 'unobserved' : 'v ' + fmt(n.value, 2);
     let t = `<text x="14" y="22" class="id">${label} #${id}</text><text x="${W - 36}" y="22" class="v" text-anchor="end">${detail}</text>`;
+    if (paths > 1) t += `<text x="${W / 2}" y="64" class="delta new" text-anchor="middle">⇄ ${paths} paths</text>`;
     if (e) {
       const bx = v => 14 + Math.min(1, Math.max(0, v)) * (W - 28);
       t += `<text x="14" y="46" class="mu">μ ${fmt(e.mean)}</text><text x="${W - 14}" y="46" class="sd" text-anchor="end">σ ${fmt(e.sd)}</text>`
@@ -275,7 +303,7 @@ function renderTree() {
          + `<rect x="${bx(e.mean) - 1}" y="73" width="2" height="14" rx="1" fill="var(--accent)"/>`
          + (n.action || n.value === null ? '' : `<path d="M${bx(n.value) - 4},73 L${bx(n.value) + 4},73 L${bx(n.value)},78 Z" fill="var(--ink)"/>`);
     }
-    const deleteLabel = canDelete(id) ? `Delete ${label.toLowerCase()} #${id} and its subtree` : 'Delete the parent action to remove its only particle';
+    const deleteLabel = deleteBlocker(id) ?? `Delete ${label.toLowerCase()} #${id} and its subtree`;
     t += `<foreignObject x="${W - 30}" y="7" width="22" height="22">`
        + `<button class="delete-card" type="button" title="${deleteLabel}" aria-label="${deleteLabel}"${canDelete(id) ? '' : ' disabled'}>×</button></foreignObject>`;
     const childKind = n.action ? 'particle' : 'action';
@@ -357,7 +385,10 @@ function renderPanel() {
     $('edit-logit').value = n.logit ?? '';
     $('edit-sampled-row').hidden = !n.action;
     $('edit-sampled').checked = !!n.sampled;
-    $('edit-sampled').disabled = n.children.length > 1;
+    $('edit-sampled').disabled = outcomes(selected).length > 1;
+    $('edit-link-section').hidden = !n.action;
+    if (n.action) $('edit-links').innerHTML = (n.links ?? []).map(t =>
+      `<div class="row"><span>→ State #${t}</span><button type="button" data-unlink="${t}"${outcomes(selected).length > 1 ? '' : ' disabled'}>Remove</button></div>`).join('');
     $('state-logits').hidden = !!n.action || !n.children.length;
     if (!$('state-logits').hidden) {
       $('state-logit-fields').innerHTML = observed(selected) ? n.children.map(id =>
@@ -391,11 +422,14 @@ function serialize() {
   return ['settings ' + SETTINGS.map(k => `${k}=${$(k).value}`).join(' '), serializeTree()].join('\n');
 }
 
+// `link=` lists states an action also leads to, by the number each card gets when the text is loaded.
 function serializeTree() {
-  const lines = [];
+  const lines = [], line = {};
+  if (0 in nodes) (function number(id) { line[id] = Object.keys(line).length; nodes[id].children.forEach(number); })(0);
   if (0 in nodes) (function walk(id, depth) {
     const n = nodes[id];
-    const fields = n.action ? (n.sampled ? 'action=chance' : 'action') + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') : `v=${n.value ?? '?'}`;
+    const links = n.links?.length ? ` link=${n.links.map(t => line[t]).join(',')}` : '';
+    const fields = n.action ? (n.sampled ? 'action=chance' : 'action') + (observed(n.parent) && n.logit !== null ? ` logit=${n.logit}` : '') + links : `v=${n.value ?? '?'}`;
     lines.push('  '.repeat(depth) + fields);
     n.children.forEach(c => walk(c, depth + 1));
   })(0, 0);
@@ -428,6 +462,7 @@ function deserialize(text) {
       const [k, x] = pair.split('=');
       if (k === 'v' && x === '?') { fields.v = null; continue; }
       if (k === 'action' && [undefined, 'chance', 'deterministic'].includes(x)) { fields.action = true; fields.sampled = x === 'chance'; continue; }
+      if (k === 'link' && /^\d+(,\d+)*$/.test(x ?? '')) { fields.links = x.split(',').map(Number); continue; }
       if (!['v', 'logit'].includes(k) || !Number.isFinite(parseFloat(x))) fail(`bad field ${pair}`);
       fields[k] = parseFloat(x);
     }
@@ -438,12 +473,14 @@ function deserialize(text) {
     const addAction = () => {
       if (parent === null || parsed[parent].action || 'v' in fields && fields.action) fail('action must be under a state');
       if ((parsed[parent].value !== null) !== ('logit' in fields)) fail('an action needs a logit only under an observed state');
-      return append(parsed, count++, parent, {action: true, sampled: !!fields.sampled, logit: fields.logit ?? null});
+      return append(parsed, count++, parent, {action: true, sampled: !!fields.sampled, logit: fields.logit ?? null,
+                                              links: fields.links ?? []});
     };
     if (fields.action) {
       stack.push({indent, id: addAction()});
       return;
     }
+    if ('links' in fields) fail('link belongs on an action line');
     if (!('v' in fields) || (fields.v !== null && !isValue(fields.v))) fail('v must be ? or in [0, 1]');
     if (parent !== null && !parsed[parent].action) parent = addAction();
     else if ('logit' in fields) fail('logit belongs on an action');
@@ -451,8 +488,11 @@ function deserialize(text) {
     stack.push({indent, id: append(parsed, count++, parent, {value: fields.v})});
   });
   for (const n of Object.values(parsed)) {
-    if (n.action && !n.children.length) throw new Error(`action #${n.id} needs at least one particle`);
-    if (n.action && n.children.length > 1) n.sampled = true;
+    if (!n.action) continue;
+    for (const t of n.links) if (!parsed[t] || parsed[t].action || t === 0) throw new Error(`action #${n.id} links to #${t}, which is not a non-root state`);
+    if (new Set([...n.children, ...n.links]).size < n.children.length + n.links.length) throw new Error(`action #${n.id} links to its own outcome`);
+    if (!n.children.length && !n.links.length) throw new Error(`action #${n.id} needs at least one outcome`);
+    if (n.children.length + n.links.length > 1) n.sampled = true;
   }
   return {parsed, settings, count};
 }
@@ -591,6 +631,33 @@ $('edit-sampled').onchange = ev => {
   infer();
 };
 $('edit-logit').onchange = ev => setField('logit', parseFloat(ev.target.value));
+// A link replaces an action's empty placeholder outcome, so a new action can lead straight to an existing state.
+$('add-link').onclick = () => {
+  const a = selected, target = parseInt($('edit-link').value, 10), n = nodes[a];
+  if (!n?.action) return;
+  const problem = !nodes[target] || nodes[target].action || target === 0 ? `#${$('edit-link').value} is not a non-root state`
+    : outcomes(a).includes(target) ? `Action #${a} already leads to state #${target}`
+    : reaches(target, n.parent) ? `Linking state #${target} would make a cycle` : null;
+  if (problem) { setStatus(problem, 'bad'); return; }
+  snapshot();
+  const [only] = n.children;
+  if (n.children.length === 1 && !(n.links ?? []).length && nodes[only].value === null
+      && !nodes[only].children.length && !linkers(only).length) {
+    delete nodes[only];
+    n.children = [];
+  }
+  n.links = [...(n.links ?? []), target];
+  if (outcomes(a).length > 1) n.sampled = true;
+  $('edit-link').value = '';
+  infer();
+};
+$('edit-links').onclick = ev => {
+  const button = ev.target.closest('[data-unlink]');
+  if (!button || button.disabled) return;
+  snapshot();
+  nodes[selected].links = nodes[selected].links.filter(t => t !== Number(button.dataset.unlink));
+  infer();
+};
 $('state-logit-fields').onchange = ev => setField('logit', parseFloat(ev.target.value), Number(ev.target.dataset.action));
 
 function deleteSubtree(gone) {

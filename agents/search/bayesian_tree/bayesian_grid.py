@@ -1,6 +1,7 @@
 """Log-odds grid backup for trees with sampled chance outcomes."""
 
 from dataclasses import dataclass
+from functools import reduce
 from math import hypot, log, log1p, sqrt
 
 import numpy as np
@@ -68,23 +69,24 @@ class _Fork:
             yield winner, others, kernels, [child_weights[i] @ kernel.T for i, kernel in zip(others, kernels)]
 
     def upward(self, child_weights):
-        combined = np.zeros_like(child_weights[0])
-        prior_mass = np.zeros(combined.shape[1])
+        combined = np.zeros(np.broadcast_shapes(*(w.shape for w in child_weights)))
+        prior_mass = np.zeros(combined.shape[-1])
         for winner, _, kernels, messages in self.winners(child_weights):
-            combined += child_weights[winner] * np.prod(messages, axis=0)
+            combined += child_weights[winner] * reduce(np.multiply, messages)
             prior_mass += np.prod([kernel.sum(axis=1) for kernel in kernels], axis=0)
         if np.any(prior_mass <= 0):
             raise FloatingPointError('grid inference could not normalize the conditional gap prior')
         return combined / prior_mass, prior_mass
 
     def downward(self, outside, child_weights):
-        result = [np.zeros_like(outside) for _ in child_weights]
+        shape = np.broadcast_shapes(outside.shape, *(w.shape for w in child_weights))
+        result = [np.zeros(shape) for _ in child_weights]
         for winner, others, kernels, messages in self.winners(child_weights):
             # For each loser, integrate the winner and all *other* losers.
             prefix = [outside * child_weights[winner]]
             for message in messages:
                 prefix.append(prefix[-1] * message)
-            result[winner] += outside * np.prod(messages, axis=0)
+            result[winner] += outside * reduce(np.multiply, messages)
             suffix = 1.
             for j in reversed(range(len(others))):
                 result[others[j]] += (prefix[j] * suffix) @ kernels[j]
@@ -119,7 +121,7 @@ class GridPosterior:
 
 
 def _summarize(values, weights, keep_distributions):
-    marginal = _rescale(weights).sum(axis=0)
+    marginal = _rescale(weights).reshape(-1, weights.shape[-1]).sum(axis=0)
     marginal /= marginal.sum()
     mean = float(marginal @ values)
     estimate = Estimate(mean, sqrt(marginal @ (values - mean)**2))
@@ -178,6 +180,78 @@ def infer_grid_posterior(tree: Tree, settings: Settings, *, value_bins: int = 25
                   keep_distributions)
 
 
+# Exact inference with shared states conditions on each shared state's value.
+# A message's leading axes are those values, one per label (the shared state's ID),
+# followed by the shared error and the value axes.
+MAX_MESSAGE_CELLS = 1 << 25
+
+
+@dataclass(frozen=True)
+class _Message:
+    weights: np.ndarray
+    labels: tuple[int, ...] = ()
+
+    def aligned(self, labels):
+        """Weights with leading axes for `labels`; any label not in this message must be in `labels`."""
+        if labels == self.labels:
+            return self.weights
+        missing = tuple(label for label in labels if label not in self.labels)
+        weights = self.weights.reshape(self.weights.shape[:len(self.labels)] + (1,) * len(missing)
+                                       + self.weights.shape[len(self.labels):])
+        current = self.labels + missing
+        return weights.transpose([current.index(label) for label in labels] + [len(labels), len(labels) + 1])
+
+    def summed(self, labels):
+        """Marginalize the values of shared states outside `labels`, then align to `labels`."""
+        gone = tuple(axis for axis, label in enumerate(self.labels) if label not in labels)
+        kept = tuple(label for label in self.labels if label in labels)
+        return _Message(_Message(self.weights.sum(axis=gone) if gone else self.weights, kept).aligned(labels), labels)
+
+    def through(self, kernel):
+        """Apply a kernel to the shared error axis."""
+        return _Message(kernel @ self.weights, self.labels)
+
+    def condition(self, label):
+        """Tie this state's value to a new leading axis: a shared state's message to its first parent."""
+        size = self.weights.shape[-1]
+        _check_size(self.weights.size * size)
+        return _Message(self.weights[..., None, :, :] * np.eye(size)[:, None, :], self.labels + (label,))
+
+    def collapse(self, label):
+        """Read a conditioned shared state's own value from its leading axis."""
+        weights = np.moveaxis(self.weights, self.labels.index(label), -3)
+        return _Message(np.einsum('...ibi->...bi', weights), tuple(x for x in self.labels if x != label))
+
+
+def _check_size(cells):
+    if cells > MAX_MESSAGE_CELLS:
+        raise ValueError(f'exact inference over these transpositions needs {cells:,} grid cells per message; '
+                         'use fewer bins or fewer overlapping transpositions')
+
+
+def _union(messages):
+    return tuple(sorted({label for message in messages for label in message.labels}))
+
+
+def _product(messages):
+    labels = _union(messages)
+    weights = reduce(np.multiply, (m.aligned(labels) for m in messages))
+    _check_size(weights.size)
+    return _Message(weights, labels)
+
+
+def _dominators(tree):
+    """Closest dominator of each state: the nearest ancestor on every path from the root."""
+    parents = {i: set() for i in tree.order}
+    for i in tree.order:
+        for child in tree.nodes[i].children:
+            parents[child].add(i)
+    dominators = {0: {0}}
+    for i in tree.order[1:]:
+        dominators[i] = {i} | set.intersection(*(dominators[p] for p in parents[i]))
+    return {i: max(dominators[i] - {i}, key=lambda d: len(dominators[d])) for i in tree.order[1:]}
+
+
 def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_distributions):
     values = _probability(axis)
     edges = [action for node in tree.nodes for action in node.actions]
@@ -190,14 +264,36 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
     chance_drift = _drift_kernel(bias, noise.shared_sd, noise.chance_correlation)
     deterministic_drift = _drift_kernel(bias, noise.shared_sd, noise.deterministic_correlation)
     shape = (len(bias), len(axis))
-    up, likelihoods, normalizers, worlds = {}, {}, {}, {}
-    action_up = {}
     model = WorldModel(axis, settings.world_sd) if sampled else None
+
+    # A state reached by several actions is a transposition. Its evidence and shared error
+    # belong to the first action that reaches it; every other action only ties its value
+    # to that state's. Each shared value is summed out at the state's closest dominator.
+    incoming = {}
+    for i in tree.order:
+        for j, action in enumerate(tree.nodes[i].actions):
+            for child in action.children:
+                if child not in terminals:
+                    incoming.setdefault(child, []).append((i, j))
+    first = {child: sources[0] for child, sources in incoming.items() if len(sources) > 1}
+    closes = {}
+    for state, dominator in _dominators(tree).items():
+        if state in first:
+            closes.setdefault(dominator, []).append(state)
+    tie = {state: _Message(np.eye(len(axis))[:, None, :], (state,)) for state in first}
+    up, likelihoods, normalizers, worlds, action_up = {}, {}, {}, {}, {}
+
+    def outcome(i, j, child, drift):
+        if child in first and first[child] != (i, j):
+            return tie[child]
+        message = up[child].through(drift)
+        return message.condition(child) if child in first else message
+
     for i in reversed(tree.order):
         if i in terminals:
             continue
         node = tree.nodes[i]
-        likelihood = 1.
+        likelihood = np.ones((1, 1))
         if i in readings:
             residual = (readings[i] - axis - bias) / settings.noise.node_sd
             log_weight = -.5 * residual**2
@@ -206,21 +302,26 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
         messages = []
         for j, action in enumerate(node.actions):
             if action.sampled:
-                backup = WorldBackup(model, action.children,
-                                     {c: chance_drift @ up[c] for c in action.children if c not in terminals}, terminals)
+                outcomes = {c: outcome(i, j, c, chance_drift) for c in action.children if c not in terminals}
+                labels = _union(outcomes.values())
+                backup = WorldBackup(model, action.children, {c: m.aligned(labels) for c, m in outcomes.items()},
+                                     terminals)
                 worlds[i, j] = backup
-                messages.append(np.broadcast_to(backup.upward, shape))
+                messages.append(_Message(backup.upward, labels))
             else:
-                messages.append(deterministic_drift @ up[action.children[0]])
+                messages.append(outcome(i, j, action.children[0], deterministic_drift))
         action_up[i] = messages
         if len(messages) > 1:
-            fork = _Fork(axis, node, settings)
-            mass, normalizers[i] = fork.upward(messages)
+            labels = _union(messages)
+            mass, normalizers[i] = _Fork(axis, node, settings).upward([m.aligned(labels) for m in messages])
+            mass = _Message(mass, labels)
         else:
-            mass = messages[0] if messages else np.ones(shape)
-        up[i] = _rescale(mass * likelihood)
+            mass = messages[0] if messages else _Message(np.ones(shape))
+        mass = _product((mass, _Message(likelihood))).summed(
+            tuple(label for label in mass.labels if label not in closes.get(i, ())))
+        up[i] = _Message(_rescale(mass.weights), mass.labels)
 
-    down = {0: np.broadcast_to(bias_weight, shape)}
+    down = {0: _Message(np.broadcast_to(bias_weight, shape))}
     states, actions, action_world_sd = {}, {}, {}
     state_mass, action_mass = {}, {}
     for i in tree.order:
@@ -229,25 +330,36 @@ def _infer(tree, settings, readings, terminals, axis, bounds, bias_bins, keep_di
             actions[i] = state_mass[i] = action_mass[i] = action_world_sd[i] = ()
             continue
         outside = down.pop(i)
-        states[i], state_mass[i] = _summarize(values, outside * up[i], keep_distributions)
+        states[i], state_mass[i] = _summarize(values, _product((outside, up[i])).weights, keep_distributions)
         node = tree.nodes[i]
         if not node.actions:
             actions[i] = action_mass[i] = action_world_sd[i] = ()
             continue
-        context = _rescale(outside * likelihoods[i] / normalizers.get(i, 1.))
-        messages = (context,)
+        context = _product((outside, _Message(likelihoods[i] / normalizers.get(i, 1.))))
         if len(node.actions) > 1:
-            fork = _Fork(axis, node, settings)
-            messages = fork.downward(context, action_up[i])
-        actions[i], action_mass[i] = zip(*(_summarize(values, prior * likelihood, keep_distributions)
-                                           for prior, likelihood in zip(messages, action_up[i])))
-        action_world_sd[i] = tuple(worlds[i, j].spread_mean(message) if action.sampled else None
-                                   for j, (action, message) in enumerate(zip(node.actions, messages)))
-        for j, (action, message) in enumerate(zip(node.actions, messages)):
+            labels = _union((context, *action_up[i]))
+            priors = _Fork(axis, node, settings).downward(context.aligned(labels),
+                                                          [m.aligned(labels) for m in action_up[i]])
+            priors = [_Message(prior, labels).summed(m.labels) for prior, m in zip(priors, action_up[i])]
+        else:
+            priors = [context.summed(action_up[i][0].labels)]
+        actions[i], action_mass[i] = zip(*(_summarize(values, _product((prior, likelihood)).weights,
+                                                      keep_distributions)
+                                           for prior, likelihood in zip(priors, action_up[i])))
+        action_world_sd[i] = tuple(worlds[i, j].spread_mean(prior.weights) if action.sampled else None
+                                   for j, (action, prior) in enumerate(zip(node.actions, priors)))
+        for j, (action, prior) in enumerate(zip(node.actions, priors)):
             if action.sampled:
-                down.update((child, _rescale(chance_drift.T @ m)) for child, m in worlds[i, j].downward(message))
+                children = ((c, _Message(m, prior.labels), chance_drift) for c, m in worlds[i, j].downward(prior.weights))
             else:
-                down[action.children[0]] = _rescale(deterministic_drift.T @ message)
+                children = ((action.children[0], prior, deterministic_drift),)
+            for child, message, drift in children:
+                if child in first and first[child] != (i, j):
+                    continue
+                if child in first:
+                    message = message.summed(tuple(sorted({*up[child].labels, child}))).collapse(child)
+                message = message.through(drift.T).summed(up[child].labels)
+                down[child] = _Message(_rescale(message.weights), message.labels)
     ids = range(len(states))
     distributions = (GridDistributions(tuple(values.tolist()), tuple(state_mass[i] for i in ids),
                                        tuple(action_mass[i] for i in ids), tuple(axis.tolist()), terminals or None)
