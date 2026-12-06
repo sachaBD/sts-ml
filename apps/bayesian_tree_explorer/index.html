@@ -91,6 +91,13 @@
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
   </div>
 
+  <section id="posterior">
+    <h2 id="posterior-title">Posterior grid</h2>
+    <p id="posterior-hint" class="hint" role="status"></p>
+    <button id="retry-inference" type="button" hidden>Retry inference</button>
+    <svg id="posterior-plot" viewBox="0 0 280 108" role="img" hidden></svg>
+  </section>
+
   <section id="edit">
     <h2 id="edit-title"></h2>
     <div class="row" id="edit-value-row"><span>v</span><input type="number" id="edit-value" min="0" max="1" step="0.01" placeholder="unobs."><input type="range" id="edit-range" min="0" max="1" step="0.01"></div>
@@ -100,11 +107,6 @@
       <div id="state-logit-fields"></div>
     </div>
     <div class="row"><button id="delete" class="danger">Delete subtree</button></div>
-  </section>
-
-  <section id="posterior" hidden>
-    <h2>Posterior value distribution</h2>
-    <svg id="posterior-plot" viewBox="0 0 280 108" role="img"></svg>
   </section>
 
   <section id="add">
@@ -171,6 +173,7 @@ function loadUrl() {
 async function infer() {
   const mine = ++seq;
   posteriorCurrent = false;
+  $('retry-inference').hidden = true;
   syncUrl();
   if (!(0 in nodes)) { estimates = previous = {}; setStatus('empty', 'busy'); render(); return; }
   const cards = Object.values(nodes);
@@ -191,7 +194,11 @@ async function infer() {
   render();
   let body;
   try { body = await browserInfer(request); }
-  catch (e) { body = {error: String(e)}; }
+  catch (e) {
+    if (mine !== seq) return;
+    $('retry-inference').hidden = false;
+    body = {error: e.message || String(e)};
+  }
   if (mine !== seq) return;
   $('tree').classList.remove('busy-tree');
   if (body.estimates) {
@@ -280,25 +287,51 @@ function renderTree() {
 
 function renderPosterior() {
   const e = posteriorCurrent && estimates[selected];
-  $('posterior').hidden = !e?.mass?.length;
-  if ($('posterior').hidden) return;
-  const x = 10, width = 260, top = 20, base = 86;
-  const binWidth = width / e.mass.length;
-  const peak = Math.max(...e.mass);
-  const bars = e.mass.map((mass, i) => {
-    const h = (base - top) * mass / peak;
-    return `M${x + i * binWidth},${base}v${-h}h${binWidth}v${h}z`;
-  }).join('');
-  const step = posteriorAxis[1] - posteriorAxis[0];
-  const lo = posteriorAxis[0] - step / 2, hi = posteriorAxis.at(-1) + step / 2;
-  const meanLogOdds = Math.log(e.mean) - Math.log1p(-e.mean);
-  const mean = x + width * Math.min(1, Math.max(0, (meanLogOdds - lo) / (hi - lo)));
-  const tick = q => fmt(1 / (1 + Math.exp(-(lo + q * (hi - lo)))));
+  const node = nodes[selected];
+  $('posterior-title').textContent = node ? `Posterior grid · ${node.action ? 'Action' : 'State'} #${selected}` : 'Posterior grid';
   const plot = $('posterior-plot');
-  plot.setAttribute('aria-label', `Posterior on a log-odds axis, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
+  const hint = $('posterior-hint');
+  const hasGrid = !!e?.mass?.length && posteriorAxis?.length === e.mass.length;
+  plot.toggleAttribute('hidden', !hasGrid);
+  hint.hidden = hasGrid;
+  if (!hasGrid) {
+    if (!nodes[0]) hint.textContent = 'Add a root state to see its posterior grid.';
+    else if (!observed(0)) hint.textContent = 'Enter an NN value for the root to compute the grid.';
+    else if ($('status-text').classList.contains('busy')) hint.textContent = 'Computing the posterior grid…';
+    else hint.textContent = 'No posterior grid available. Check the status above.';
+    return;
+  }
+  const x = 10, width = 260, top = 20, base = 86;
+  const step = posteriorAxis[1] - posteriorAxis[0];
+  const probability = theta => 1 / (1 + Math.exp(-theta));
+  const edges = [probability(posteriorAxis[0] - step / 2), ...posteriorAxis.map(t => probability(t + step / 2))];
+  let first = 0, last = e.mass.length - 1;
+  let tail = 0;
+  while (first < last && (tail += e.mass[first]) < .001) first++;
+  tail = 0;
+  while (last > first && (tail += e.mass[last]) < .001) last--;
+  let lo = Math.min(edges[first], e.mean), hi = Math.max(edges[last + 1], e.mean);
+  if (hi - lo < Number.EPSILON) {
+    lo = Math.max(0, e.mean - .000001);
+    hi = Math.min(1, e.mean + .000001);
+  }
+  const toX = p => x + width * (p - lo) / (hi - lo);
+  const density = e.mass.slice(first, last + 1).map((mass, i) => {
+    const binWidth = edges[first + i + 1] - edges[first + i];
+    return binWidth > 0 ? mass / binWidth : 0;
+  });
+  const peak = Math.max(...density);
+  const bars = peak ? density.map((d, i) => {
+    const left = edges[first + i], right = edges[first + i + 1], h = (base - top) * d / peak;
+    return `M${toX(left)},${base}v${-h}h${toX(right) - toX(left)}v${h}z`;
+  }).join('') : '';
+  const mean = toX(e.mean);
+  const digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(hi - lo)) + 1));
+  const tick = q => fmt(lo + q * (hi - lo), digits);
+  plot.setAttribute('aria-label', `Posterior density on a linear win-probability axis, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
   plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
     + `<path class="mean" d="M${mean},${top}V${base}"/>`
-    + `<text x="${x}" y="12">Peak ${fmt(100 * peak, 1)}% per bin</text>`
+    + `<text x="${x}" y="12">Probability density</text>`
     + `<text x="${x + width}" y="12" text-anchor="end">μ ${fmt(e.mean)} · σ ${fmt(e.sd)}</text>`
     + `<text x="${x}" y="101">${tick(0)}</text><text x="${x + width / 2}" y="101" text-anchor="middle">${tick(.5)}</text>`
     + `<text x="${x + width}" y="101" text-anchor="end">${tick(1)}</text>`;
@@ -523,6 +556,7 @@ $('tree').addEventListener('click', ev => {
 $('add-logit').oninput = $('add-value').oninput = validateAdd;
 for (const id of ['add-logit', 'add-value']) $(id).onkeydown = ev => { if (ev.key === 'Enter') addNode(); };
 $('add-button').onclick = addNode;
+$('retry-inference').onclick = infer;
 
 function setField(field, x, id = selected) {
   if (field === 'value' ? x === undefined : !Number.isFinite(x)) { renderPanel(); return; }
