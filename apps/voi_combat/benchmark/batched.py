@@ -19,9 +19,9 @@ def controller(pipe, args, indexed_starts):
 
     def add(commands):
         for index, row in starts:
-            fight = fight_commands(row['start'], args.price, args.cap, model_config=config,
+            fight = fight_commands(row['state'], args.price, args.cap, model_config=config,
                                    thinking_weights=weights, shortlist=args.shortlist)
-            commands.append(dict(id=index, start=next(fight)))
+            commands.append(dict(id=index, state=next(fight)))
             active[index] = row, fight
             break
 
@@ -38,7 +38,7 @@ def controller(pipe, args, indexed_starts):
             try:
                 commands.append(dict(id=index, command=fight.send(reply)))
             except StopIteration as done:
-                results.append(dict(fight_id=row['fight_id'], encounter=row['start']['encounter'],
+                results.append(dict(fight_id=row['fight_id'], encounter=row['state']['encounter'],
                                     cap=args.cap, shortlist=args.shortlist, adaptive_scale=False,
                                     observation_model=settings, arms=[done.value]))
                 del active[index]

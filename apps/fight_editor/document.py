@@ -1,5 +1,6 @@
 """A fights file (JSONL rows of {fight_id, start}) open for editing; rows keep any other fields they carry."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ from uuid import uuid4
 from sts_lightspeed.enums import CARDS, ENCOUNTERS, RELICS
 
 from environments.combat.start_edits import ROOMS, edit, problems
-from environments.combat.starts import EMPTY_POTION_SLOT, seeded
+from environments.combat.starts import EMPTY_POTION_SLOT
 
 STARTER_DECK = ['STRIKE_RED'] * 5 + ['DEFEND_RED'] * 4 + ['BASH', 'ASCENDERS_BANE']
 STARTER = dict(
@@ -57,7 +58,9 @@ class Document:
 
     def starter(self):
         """A freshly seeded Ironclad starter fight, not yet in the document."""
-        return seeded(dict(fight_id='', start=STARTER), self.fresh_id())
+        fight_id = self.fresh_id()
+        seed = int.from_bytes(hashlib.sha256(fight_id.encode()).digest()[:8], 'little')
+        return dict(fight_id=fight_id, start=edit(STARTER, 'reseed', seed=seed))
 
     def add(self):
         self.rows.append(self.starter())

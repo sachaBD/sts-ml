@@ -33,7 +33,7 @@ def load_presets():
             decisions.append(data)
         if not decisions:
             raise ValueError(f'No recorded decisions for {key} in {RECORDINGS}')
-        result[key] = (name, source['start'], decisions)
+        result[key] = (name, source['state'], decisions)
     return result
 
 

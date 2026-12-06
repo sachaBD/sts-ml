@@ -47,15 +47,15 @@ class CombatBenchmarkTests(unittest.TestCase):
         args = SimpleNamespace(gpu=False, adaptive_scale=False, scorer=None, bridge='bridge',
                                model='model', cap=2, prices=[0., .001], observation_model=None,
                                legacy_selector=False, compare_legacy=True)
-        starts = [dict(fight_id=str(i), start=dict(encounter=i)) for i in range(3)]
+        starts = [dict(fight_id=str(i), state=dict(encounter=i)) for i in range(3)]
         with patch.object(benchmark.subprocess, 'Popen') as popen, patch.object(benchmark, 'play') as play:
             popen.return_value.__enter__.return_value.wait.return_value = 0
-            play.side_effect = lambda proc, start, price, *args, **kwargs: (start, price)
+            play.side_effect = lambda proc, state, price, *args, **kwargs: (state, price)
             rows = benchmark.shard((args, starts))
         self.assertEqual([r['fight_id'] for r in rows], [r['fight_id'] for r in starts])
         for row, start in zip(rows, starts):
             self.assertEqual([price for _, price in row['arms']], [None, 0., 0., .001, .001])
-            self.assertTrue(all(s == start['start'] for s, _ in row['arms']))
+            self.assertTrue(all(s == start['state'] for s, _ in row['arms']))
 
     def test_stateless_report_compares_against_belief_at_the_same_price(self):
         def arm(price, win, requests, **extra):

@@ -577,7 +577,7 @@ for (const [id, delta] of [['prev-decision', -1], ['next-decision', 1]]) {
 
 let browserCatalog;
 function browserDeck() {
-  const original = JSON.parse(selectedFight().start_json).deck;
+  const original = JSON.parse(selectedFight().state_json).draw;
   const cards = browserCatalog.cards;
   const names = original.map(c => cards[c.id] + (c.upgraded ? '+' : ''));
   const lines = $('browser-deck').value.trim().split(/\s+/);
@@ -597,7 +597,7 @@ function runBrowser(op) {
       loadedOrigin = null;
       const fight = selectedFight();
       const deck = browserDeck();
-      Object.assign(message, {deck, start_json:fight.start_json, model:$('browser-model').value,
+      Object.assign(message, {deck, state_json:fight.state_json, model:$('browser-model').value,
         card_count:browserCatalog.cards.length});
       const result = await browserVOI.run(message);
       fight.deck = deck.map(c => humanName(browserCatalog.cards[c.id]) + (c.upgraded ? '+' : ''));
@@ -614,7 +614,7 @@ async function initBrowser() {
   $('browser-controls').hidden = false;
   function preset() {
     loadedOrigin = null;
-    $('browser-deck').value = JSON.parse(selectedFight().start_json).deck
+    $('browser-deck').value = JSON.parse(selectedFight().state_json).draw
       .map(c => browserCatalog.cards[c.id] + (c.upgraded ? '+' : '')).join('\n');
     updateControls();
   }

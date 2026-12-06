@@ -25,7 +25,7 @@ def sample(shard, out, per_boss, simulations, seed):
     if record_format(shard) != SAMPLE_FORMAT:
         raise ValueError('grading requires replay records containing simulator states')
     by_deck = index(shard)
-    starts = {row['fight_id']: row['start']['encounter'] for row in read_rows(shard.parent / 'starts.jsonl')}
+    starts = {row['fight_id']: row['state']['encounter'] for row in read_rows(shard.parent / 'starts.jsonl')}
     groups = defaultdict(lambda: defaultdict(list))
     for game in read_rows(shard.parent / 'results.jsonl'):
         span = game['sample_range']

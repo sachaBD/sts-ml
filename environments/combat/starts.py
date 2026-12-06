@@ -1,5 +1,5 @@
-"""Fight starts (environments/combat/fight_start.hpp): fresh-seeded copies, seeded the way the simulator seeds them, and
-draws from a pool of decks with their starts varied."""
+"""Pre-combat CombatStates (environments/combat/combat_state.hpp): fresh-seeded copies, seeded the way the simulator
+seeds them, and draws from a pool of decks with their states varied."""
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -40,11 +40,11 @@ def rng_state(seed):
 
 
 def seeded(base, fight_id):
-    """A copy of base ({fight_id, start}) named fight_id, with a fresh seed derived from that name."""
+    """A copy of base ({fight_id, state}) named fight_id, with a fresh seed derived from that name."""
     seed = int.from_bytes(hashlib.sha256(fight_id.encode()).digest()[:8], 'little')
     f = copy.deepcopy(base)
     f['fight_id'] = fight_id
-    f['start'].update(seed=seed, misc_rng=rng_state(seed), potion_rng=rng_state(seed))
+    f['state'].update(seed=seed, misc_rng=rng_state(seed), potion_rng=rng_state(seed))
     return f
 
 
@@ -70,9 +70,9 @@ class Starts:
 
     def draw(self, pool, name, n, weights=None):
         """Draw with replacement (uniformly unless weighted; with balance_acts each act shares equally), excluding forbidden
-        decks, then vary starts."""
+        decks, then vary states."""
         if self.excluded_relics or self.excluded_cards:
-            kept = [i for i, d in enumerate(pool) if not self.excludes(d['start'])]
+            kept = [i for i, d in enumerate(pool) if not self.excludes(d['state'])]
             pool = [pool[i] for i in kept]
             if weights is not None:
                 weights = [weights[i] for i in kept]
@@ -82,43 +82,43 @@ class Starts:
             weights = [1.0] * len(pool) if weights is None else weights
             totals = {}
             for d, w in zip(pool, weights):
-                totals[d['start']['act']] = totals.get(d['start']['act'], 0.0) + w
-            weights = [w / totals[d['start']['act']] for d, w in zip(pool, weights)]
+                totals[d['state']['act']] = totals.get(d['state']['act'], 0.0) + w
+            weights = [w / totals[d['state']['act']] for d, w in zip(pool, weights)]
         rng = random.Random(name)
         picks = rng.choices(pool, weights=weights, k=n)
         fights = [seeded(deck, f'{name}:{deck["fight_id"]}:{i}') for i, deck in enumerate(picks)]
         for f in fights:
-            self.vary(f['start'], rng)
+            self.vary(f['state'], rng)
         return fights
 
-    def excludes(self, start):
-        """Whether start's deck holds an excluded relic or card."""
+    def excludes(self, state):
+        """Whether state's deck holds an excluded relic or card."""
         relics = {RELICS.index(r) for r in self.excluded_relics}
         cards = {CARDS.index(c) for c in self.excluded_cards}
-        return any(r['id'] in relics for r in start['relics']) or any(c['id'] in cards for c in start['deck'])
+        return any(r['id'] in relics for r in state['relics']) or any(c['id'] in cards for c in state['draw'])
 
-    def vary(self, start, rng):
-        """Each variation of a start, in turn."""
-        jitter_hp(start, rng, self.hp_jitter)
+    def vary(self, state, rng):
+        """Each variation of a state, in turn."""
+        jitter_hp(state, rng, self.hp_jitter)
         if self.potions:
-            fill_potions(start, rng, self.excluded_potions)
+            fill_potions(state, rng, self.excluded_potions)
         if self.random_boss:
-            start['encounter'] = ENCOUNTERS.index(rng.choice(ACT_BOSSES[start['act']]))
+            state['encounter'] = ENCOUNTERS.index(rng.choice(ACT_BOSSES[state['act']]))
 
 
-def jitter_hp(start, rng, median):
-    """HP normal around start's, moving by more than median x max HP half the time; kept within [1, max HP]."""
-    sd = median / MEDIAN_MOVE * start['max_hp']
-    start['hp'] = min(start['max_hp'], max(1, round(rng.gauss(start['hp'], sd))))
+def jitter_hp(state, rng, median):
+    """HP normal around state's, moving by more than median x max HP half the time; kept within [1, max HP]."""
+    sd = median / MEDIAN_MOVE * state['max_hp']
+    state['hp'] = min(state['max_hp'], max(1, round(rng.gauss(state['hp'], sd))))
 
 
-def fill_potions(start, rng, excluded=()):
+def fill_potions(state, rng, excluded=()):
     """The game's potion slots (2 from Ascension 11, +2 with Potion Belt), all but a few empty ones holding potions
     drawn as the game draws them, never an excluded one."""
-    belt = any(r['id'] == POTION_BELT for r in start['relics'])
-    slots = (2 if start['ascension'] >= 11 else 3) + 2 * belt
+    belt = any(r['id'] == POTION_BELT for r in state['relics'])
+    slots = (2 if state['ascension'] >= 11 else 3) + 2 * belt
     held = max(0, slots - rng.choices(list(EMPTY_SLOTS), weights=list(EMPTY_SLOTS.values()))[0])
     allowed = [(weight, kept) for weight, rarity in IRONCLAD_POTIONS if (kept := [p for p in rarity if p not in excluded])]
     weights, rarities = zip(*allowed)
-    potions = [POTIONS.index(rng.choice(rarity)) for rarity in rng.choices(rarities, weights, k=held)]
-    start.update(potion_capacity=slots, potions=potions + [EMPTY_POTION_SLOT] * (slots - held))
+    potions = [POTIONS.index(rng.choice(rarity)) for rarity in rng.choices(rarities, weights=weights, k=held)]
+    state.update(potion_capacity=slots, potions=potions + [EMPTY_POTION_SLOT] * (slots - held))

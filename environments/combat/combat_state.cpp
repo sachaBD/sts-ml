@@ -1,15 +1,15 @@
-#include "environments/combat/turn_state.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "constants/Cards.h"
+#include "constants/CharacterClasses.h"
 #include "constants/MonsterIds.h"
 #include "constants/MonsterMoves.h"
 #include "constants/MonsterStatusEffects.h"
 #include "constants/PlayerStatusEffects.h"
+#include "constants/Rooms.h"
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace stsrl::combat {
@@ -19,7 +19,7 @@ namespace S = sts;
 using PS = ::PlayerStatus;
 using MS = S::MonsterStatus;
 
-constexpr int player_statuses = static_cast<int>(PS::THE_BOMB);  // the bomb keeps its own counters
+constexpr int player_statuses = static_cast<int>(PS::THE_BOMB);
 constexpr int monster_statuses = static_cast<int>(MS::INVALID);
 constexpr int max_pile = S::CardManager::MAX_GROUP_SIZE;
 
@@ -41,7 +41,6 @@ constexpr auto monster_status_setters(std::index_sequence<I...>) {
 constexpr auto set_monster_status = monster_status_setters(std::make_index_sequence<monster_statuses>{});
 
 bool core(PS s) { return s == PS::ARTIFACT || s == PS::DEXTERITY || s == PS::STRENGTH || s == PS::FOCUS; }
-// Statuses the player holds as a flag, without an amount.
 bool flag_only(PS s) {
     return s == PS::BARRICADE || s == PS::CORRUPTION || s == PS::CONFUSED || s == PS::PEN_NIB || s == PS::SURROUNDED;
 }
@@ -63,11 +62,39 @@ int bounded(const Json& j, const char* key, int lo, int hi) {
     return v;
 }
 
-Json card_json(const S::CardInstance& c) {
-    return {{"id", static_cast<int>(c.getId())}, {"upgraded", c.getUpgradeCount() > 0}};
+void restore_rng(S::Random& r, const Json& j) {
+    r.counter = j.at("counter").get<std::int32_t>();
+    r.seed0 = j.at("seed0").get<std::uint64_t>();
+    r.seed1 = j.at("seed1").get<std::uint64_t>();
 }
 
-Json player_json(const S::Player& p) {
+S::GameContext build_game(const Json& s) {
+    S::GameContext gc{S::CharacterClass::IRONCLAD, s.at("seed").get<std::uint64_t>(), s.at("ascension").get<int>()};
+    gc.act = s.at("act");
+    gc.floorNum = s.at("floor");
+    gc.info.encounter = static_cast<S::MonsterEncounter>(s.at("encounter").get<int>());
+    gc.curRoom = static_cast<S::Room>(s.at("cur_room").get<int>());
+    gc.lastRoom = static_cast<S::Room>(s.at("last_room").get<int>());
+    if (const int buff = s.at("burning_elite_buff"); buff >= 0) {
+        gc.curMapNodeX = gc.map->burningEliteX;
+        gc.curMapNodeY = gc.map->burningEliteY;
+        gc.map->burningEliteBuff = buff;
+    } else {
+        gc.curMapNodeX = -7;
+        gc.curMapNodeY = -7;
+    }
+    restore_player(gc, s, s.at("draw"));
+    restore_rng(gc.miscRng, s.at("misc_rng"));
+    restore_rng(gc.potionRng, s.at("potion_rng"));
+    gc.screenState = S::ScreenState::BATTLE;
+    return gc;
+}
+
+Json card_json(const S::CardInstance& c) {
+    return {{"id", static_cast<int>(c.getId())}, {"upgraded", c.getUpgradeCount() > 0}, {"misc", c.specialData}};
+}
+
+Json player_statuses_json(const S::Player& p) {
     Json statuses = Json::object();
     for (int i = 1; i < player_statuses; ++i) {
         const auto s = static_cast<PS>(i);
@@ -75,7 +102,7 @@ Json player_json(const S::Player& p) {
         const int amount = core(s) || p.statusMap.count(s) ? p.getStatusRuntime(s) : 1;
         if (amount != 0) statuses[playerStatusEnumStrings[i]] = amount;
     }
-    return {{"hp", p.curHp}, {"max_hp", p.maxHp}, {"block", p.block}, {"energy", p.energy}, {"statuses", statuses}};
+    return statuses;
 }
 
 Json monster_json(const S::Monster& m) {
@@ -89,7 +116,7 @@ Json monster_json(const S::Monster& m) {
             {"intent", S::monsterMoveStrings[static_cast<int>(m.moveHistory[0])]}, {"statuses", statuses}};
 }
 
-void set_player(S::Player& p, const Json& j) {
+void apply_player(S::Player& p, const Json& j) {
     p.maxHp = bounded(j, "max_hp", 1, 9999);
     p.curHp = bounded(j, "hp", 1, p.maxHp);
     p.block = bounded(j, "block", 0, 999);
@@ -113,7 +140,7 @@ void set_player(S::Player& p, const Json& j) {
     }
 }
 
-void set_monster(S::Monster& m, const Json& j) {
+void apply_monster(S::Monster& m, const Json& j) {
     m.maxHp = bounded(j, "max_hp", 1, 9999);
     m.curHp = bounded(j, "hp", 1, m.maxHp);
     m.block = bounded(j, "block", 0, 999);
@@ -136,7 +163,6 @@ void set_monster(S::Monster& m, const Json& j) {
         throw std::invalid_argument{"a monster holds at most one of Angry … Time Warp and one of Invincible, Reactive, Sharp Hide"};
 }
 
-// The battle's card instances, reused for cards the turn keeps so their unique ids and counters stay.
 class CardPool {
 public:
     explicit CardPool(S::CardManager& cards) : cards_{cards} {
@@ -151,14 +177,16 @@ public:
         if (id <= 0 || id >= static_cast<int>(std::size(S::cardEnumStrings)))
             throw std::invalid_argument{"unknown card id " + std::to_string(id)};
         const bool upgraded = j.at("upgraded").get<bool>();
+        const auto misc = static_cast<std::int16_t>(j.value("misc", 0));
         for (auto it = pool_.begin(); it != pool_.end(); ++it) {
-            if (static_cast<int>(it->getId()) == id && (it->getUpgradeCount() > 0) == upgraded) {
+            if (static_cast<int>(it->getId()) == id && (it->getUpgradeCount() > 0) == upgraded && it->specialData == misc) {
                 const auto c = *it;
                 pool_.erase(it);
                 return c;
             }
         }
         S::CardInstance c{static_cast<S::CardId>(id), upgraded};
+        c.specialData = misc;
         c.uniqueId = static_cast<std::int16_t>(cards_.nextUniqueCardId++);
         return c;
     }
@@ -168,11 +196,11 @@ private:
     std::vector<S::CardInstance> pool_;
 };
 
-void set_cards(S::CardManager& cards, const Json& turn) {
-    const auto& hand = turn.at("hand");
-    const auto& draw = turn.at("draw");
-    const auto& discard = turn.at("discard");
-    const auto& exhaust = turn.at("exhaust");
+void apply_cards(S::CardManager& cards, const Json& s) {
+    const auto& hand = s.at("hand");
+    const auto& draw = s.at("draw");
+    const auto& discard = s.at("discard");
+    const auto& exhaust = s.at("exhaust");
     if (hand.size() > S::CardManager::MAX_HAND_SIZE)
         throw std::invalid_argument{"at most " + std::to_string(S::CardManager::MAX_HAND_SIZE) + " cards in hand"};
     if (draw.size() > max_pile || discard.size() > max_pile || exhaust.size() > max_pile)
@@ -189,7 +217,7 @@ void set_cards(S::CardManager& cards, const Json& turn) {
         cards.notifyAddCardToCombat(c);
         cards.moveToHand(c);
     }
-    for (auto it = draw.rbegin(); it != draw.rend(); ++it) {  // the pile's back is its top
+    for (auto it = draw.rbegin(); it != draw.rend(); ++it) {  // drawPile's back is its top
         const auto c = pool.take(*it);
         cards.notifyAddCardToCombat(c);
         cards.insertToDrawPile(static_cast<int>(cards.drawPile.size()), c);
@@ -203,34 +231,84 @@ void set_cards(S::CardManager& cards, const Json& turn) {
 }
 }  // namespace
 
-Json turn_json(const S::BattleContext& bc) {
-    const auto& cards = bc.cards;
-    Json hand = Json::array(), draw = Json::array(), discard = Json::array(), exhaust = Json::array();
-    for (int i = 0; i < cards.cardsInHand; ++i) hand.push_back(card_json(cards.hand[i]));
-    for (auto it = cards.drawPile.rbegin(); it != cards.drawPile.rend(); ++it) draw.push_back(card_json(*it));
-    for (const auto& c : cards.discardPile) discard.push_back(card_json(c));
-    for (const auto& c : cards.exhaustPile) exhaust.push_back(card_json(c));
-    Json monsters = Json::array();
-    for (int i = 0; i < bc.monsters.monsterCount; ++i) monsters.push_back(monster_json(bc.monsters.arr[i]));
-    return {{"turn", bc.turn}, {"player", player_json(bc.player)}, {"hand", hand}, {"draw", draw},
-            {"discard", discard}, {"exhaust", exhaust}, {"monsters", monsters}};
+void restore_player(S::GameContext& gc, const Json& s, const Json& deck) {
+    gc.curHp = s.at("hp");
+    gc.maxHp = s.at("max_hp");
+    gc.gold = s.at("gold");
+    gc.potionCapacity = s.at("potion_capacity");
+    std::fill(gc.potions.begin(), gc.potions.end(), S::Potion::EMPTY_POTION_SLOT);
+    gc.potionCount = 0;
+    const auto& potions = s.at("potions");
+    if (static_cast<int>(potions.size()) != gc.potionCapacity) throw std::invalid_argument{"combat state: potion slots"};
+    for (std::size_t i = 0; i < potions.size(); ++i) {
+        gc.potions[i] = static_cast<S::Potion>(potions[i].get<int>());
+        if (gc.potions[i] != S::Potion::EMPTY_POTION_SLOT) ++gc.potionCount;
+    }
+    gc.relics = S::RelicContainer{};
+    for (const auto& r : s.at("relics"))
+        gc.relics.add({static_cast<S::RelicId>(r.at("id").get<int>()), r.at("data").get<int>()});
+    gc.deck = S::Deck{};
+    for (const auto& c : deck) {
+        S::Card card{static_cast<S::CardId>(c.at("id").get<int>())};
+        card.upgraded = c.at("upgraded").get<bool>();
+        card.misc = static_cast<std::int16_t>(c.value("misc", 0));
+        gc.deck.obtainRaw(card);
+    }
+    const auto& bottled = s.at("bottled");
+    if (bottled.size() != 3) throw std::invalid_argument{"combat state: bottled"};
+    for (int i = 0; i < 3; ++i) gc.deck.bottleIdxs[i] = bottled[i].get<int>();
 }
 
-void set_turn(S::BattleContext& bc, const Json& turn) {
-    auto next = bc;
+S::BattleContext load_battle(const Json& state) {
     try {
-        next.turn = bounded(turn, "turn", 0, 999);
-        set_player(next.player, turn.at("player"));
-        set_cards(next.cards, turn);
-        const auto& monsters = turn.at("monsters");
-        if (static_cast<int>(monsters.size()) != next.monsters.monsterCount)
-            throw std::invalid_argument{"the encounter has " + std::to_string(next.monsters.monsterCount) + " monsters"};
-        for (int i = 0; i < next.monsters.monsterCount; ++i)
-            if (next.monsters.arr[i].isAlive()) set_monster(next.monsters.arr[i], monsters[i]);
+        const bool turn_set = state.contains("turn") && !state.at("turn").is_null();
+        const bool monsters_set = state.contains("monsters") && !state.at("monsters").is_null();
+        if (turn_set != monsters_set)
+            throw std::invalid_argument{"turn and monsters must both be null (pre-combat) or both set (live turn)"};
+        auto gc = build_game(state);
+        if (turn_set) gc.deck.bottleIdxs = {-1, -1, -1};
+        S::BattleContext bc;
+        bc.init(gc);
+        if (!turn_set) return bc;
+
+        bc.turn = bounded(state, "turn", 0, 999);
+        apply_player(bc.player, state);
+        apply_cards(bc.cards, state);
+        const auto& monsters = state.at("monsters");
+        if (static_cast<int>(monsters.size()) != bc.monsters.monsterCount)
+            throw std::invalid_argument{"the encounter has " + std::to_string(bc.monsters.monsterCount) + " monsters"};
+        for (int i = 0; i < bc.monsters.monsterCount; ++i)
+            if (bc.monsters.arr[i].isAlive()) apply_monster(bc.monsters.arr[i], monsters[i]);
+        return bc;
     } catch (const Json::exception& e) {
         throw std::invalid_argument{e.what()};
     }
-    bc = next;
+}
+
+Json state_json(const S::BattleContext& bc, const Json& base) {
+    Json out = base;
+    out["turn"] = bc.turn;
+    out["hp"] = bc.player.curHp;
+    out["max_hp"] = bc.player.maxHp;
+    out["block"] = bc.player.block;
+    out["energy"] = bc.player.energy;
+    out["statuses"] = player_statuses_json(bc.player);
+
+    const auto& c = bc.cards;
+    Json hand = Json::array(), draw = Json::array(), discard = Json::array(), exhaust = Json::array();
+    for (int i = 0; i < c.cardsInHand; ++i) hand.push_back(card_json(c.hand[i]));
+    for (auto it = c.drawPile.rbegin(); it != c.drawPile.rend(); ++it) draw.push_back(card_json(*it));
+    for (const auto& card : c.discardPile) discard.push_back(card_json(card));
+    for (const auto& card : c.exhaustPile) exhaust.push_back(card_json(card));
+    out["hand"] = std::move(hand);
+    out["draw"] = std::move(draw);
+    out["discard"] = std::move(discard);
+    out["exhaust"] = std::move(exhaust);
+
+    Json monsters = Json::array();
+    for (int i = 0; i < bc.monsters.monsterCount; ++i) monsters.push_back(monster_json(bc.monsters.arr[i]));
+    out["monsters"] = std::move(monsters);
+    return out;
 }
 
 Json monster_moves(const S::Monster& m) {

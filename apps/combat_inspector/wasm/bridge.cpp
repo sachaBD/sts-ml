@@ -20,10 +20,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* session_json(const char* input) {
         } else {
             if (!session) throw std::logic_error{"session not initialized; send op \"init\" first"};
             if (op == "open") {
-                // Parse saved starts only in C++: JavaScript numbers cannot represent uint64 RNG states.
+                // Parse saved states only in C++: JavaScript numbers cannot represent uint64 RNG states.
                 for (auto& tree : command.at("trees"))
-                    if (tree.contains("start_json"))
-                        tree["start"] = nlohmann::json::parse(tree.at("start_json").get<std::string>());
+                    if (tree.contains("state_json"))
+                        tree["state"] = nlohmann::json::parse(tree.at("state_json").get<std::string>());
             }
             response = session->run(command).dump();
         }

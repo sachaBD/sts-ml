@@ -1,6 +1,6 @@
 #include "apps/voi_combat/session.hpp"
 #include "agents/combat/player/decision.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include "environments/combat/public.hpp"
 #include "environments/combat/view.hpp"
 #include "constants/MonsterEncounters.h"
@@ -80,10 +80,10 @@ struct SimNode {
 }  // namespace
 
 struct Session::Impl {
-    Impl(const Json& start, nn::Encoding encoding, Predict predict, bool trace)
-        : seed{start.at("seed").get<std::uint64_t>()},
-          encounter{start.at("encounter").get<std::size_t>()},
-          fight{combat::start_battle(start), seed}, encoding{encoding},
+    Impl(const Json& state, nn::Encoding encoding, Predict predict, bool trace)
+        : seed{state.at("seed").get<std::uint64_t>()},
+          encounter{state.at("encounter").get<std::size_t>()},
+          fight{combat::load_battle(state), seed}, encoding{encoding},
           predict{std::move(predict)}, trace{trace} {}
 
     infra::Prediction eval(const sts::BattleContext& s, const std::vector<combat::Action>& actions) {

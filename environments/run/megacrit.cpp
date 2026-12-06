@@ -1,5 +1,5 @@
 #include "environments/run/megacrit.hpp"
-#include "environments/combat/fight_start.hpp"
+#include "environments/combat/combat_state.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -98,7 +98,7 @@ sts::GameContext megacrit_position(const nlohmann::json& position) {
                     ? MonsterEncounter::AWAKENED_ONE : MonsterEncounter::TIME_EATER;
         }
     }
-    combat::restore_player(game, start);
+    combat::restore_player(game, start, start.at("deck"));
     const auto remove_owned = [&](auto& pool) { std::erase_if(pool, [&](RelicId id) { return game.hasRelic(id); }); };
     remove_owned(game.commonRelicPool);
     remove_owned(game.uncommonRelicPool);

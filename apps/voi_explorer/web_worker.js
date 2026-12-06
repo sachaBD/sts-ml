@@ -52,10 +52,10 @@ async function run(message) {
     await prepare(message.model);
     engine.predictTokens = webInference.predictor(ort, model.session);
     python.globals.set('request_json', JSON.stringify(message));
-    const start_json = python.runPython(`
+    const state_json = python.runPython(`
 request = json.loads(request_json)
-deck_start(request['start_json'], request['deck'], request['card_count'])`);
-    root = JSON.parse(await bridge(JSON.stringify({ start_json, encoding: model.encoding })));
+deck_start(request['state_json'], request['deck'], request['card_count'])`);
+    root = JSON.parse(await bridge(JSON.stringify({ state_json, encoding: model.encoding })));
     if ('win' in root) throw new Error('Fight ended before its first decision');
   } else if (['inspect', 'rerun'].includes(message.op) && root && !('win' in root)) {
     root = JSON.parse(await bridge(JSON.stringify({ root: true })));

@@ -49,7 +49,7 @@ def catalog(fights, starts=None):
     result = []
     for fight in fights:
         start = (starts or {}).get(fight['id'])
-        deck = [] if start is None else start.get('deck', [])
+        deck = [] if start is None else start.get('draw', [])
         names = [CARDS[c['id']].replace('_', ' ').title() + ('+' if c['upgraded'] else '')
                  for c in deck]
         result.append(dict(
@@ -170,7 +170,7 @@ def main():
         with args.starts.open() as rows:
             for line in rows:
                 row = json.loads(line)
-                starts[row['fight_id']] = row['start']
+                starts[row['fight_id']] = row['state']
     fights = []
     if args.recordings:
         with args.recordings.open() as rows:
