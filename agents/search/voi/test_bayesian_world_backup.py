@@ -73,17 +73,21 @@ class SampledWorldTest(unittest.TestCase):
         kernel = world_kernel(axis, 1.)
         p = expit(axis)
         np.testing.assert_allclose((kernel @ p)[100:-100], p[100:-100], atol=2e-5)
-        outside = np.exp(-axis**2)[None, :]
-        a, b = np.exp(-(axis - 1)**2)[None, :], np.exp(-(axis + 1)**2)[None, :]
+        bias = np.array([-.2, .3])[:, None]
+        outside = np.exp(-(axis + bias)**2 + bias)
+        a, b = np.exp(-(axis + bias - 1)**2), np.exp(-(axis + bias + .7)**2)
         model = WorldModel(axis, 1.)
-        backup = WorldBackup(model, (1, 2), {1: a, 2: b}, {})
-        mixture = zip(np.exp(model.log_prior.ravel()), model.kernels, strict=True)
-        components = list(mixture)
-        up = sum(prior * (a @ k.T) * (b @ k.T) for prior, k in components)
+        backup = WorldBackup(model, (1, 2, 3), {1: a, 2: b}, {3: 1.})
+        components = list(zip(np.exp(model.log_prior.ravel()), model.kernels, strict=True))
+        masses = [prior * p * (a @ k.T) * (b @ k.T) for prior, k in components]
+        up = sum(masses)
         np.testing.assert_allclose(backup.upward, up / up.max(), atol=1e-12)
+        spread_weights = np.array([(outside * mass).sum() for mass in masses])
+        self.assertAlmostEqual(backup.spread_mean(outside), model.spreads @ spread_weights / spread_weights.sum())
         down = dict(backup.downward(outside))
+        self.assertEqual(set(down), {1, 2})
         for child, sibling in ((1, b), (2, a)):
-            exact = sum(prior * (outside * (sibling @ k.T)) @ k for prior, k in components)
+            exact = sum(prior * (outside * p * (sibling @ k.T)) @ k for prior, k in components)
             np.testing.assert_allclose(down[child] / down[child].sum(), exact / exact.sum(), atol=1e-12)
 
 
