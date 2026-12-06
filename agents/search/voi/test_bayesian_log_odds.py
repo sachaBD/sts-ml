@@ -60,6 +60,12 @@ class BayesianLogOddsTest(unittest.TestCase):
         probability = self.infer(Node(evaluation=Evaluation(expit(8.))))
         self.assertAlmostEqual(raw.distributions.state_median(0), probability.distributions.state_median(0), places=12)
 
+    def test_wide_unevaluated_expansion_keeps_existing_posteriors(self):
+        nodes = (Node((1, 2), Evaluation(.65, (.6, -.1))), Node(evaluation=Evaluation(.56)), Node())
+        expanded = (*nodes[:2], Node(tuple(range(3, 19))), *(Node() for _ in range(16)))
+        before, after = self.infer(*nodes).distributions, self.infer(*expanded).distributions
+        np.testing.assert_allclose(before.states, after.states[:3], atol=1e-12)
+
     def test_requires_root_reading(self):
         with self.assertRaisesRegex(ValueError, 'root evaluation'):
             self.infer(Node())

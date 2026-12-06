@@ -16,6 +16,3 @@ forced chains only. The explorer uses this solver; live search does not.
 Chance actions still take the weighted average of their listed outcomes
 in win probability. Their weights are fixed; an outcome is not a draw
 from a fitted distribution. The explorer gives each outcome equal weight.
-
-For comparison, `infer_probability_grid_posterior` and the adaptive
-binary `bayesian_max_backup.infer` retain the probability-space model.
