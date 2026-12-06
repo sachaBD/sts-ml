@@ -123,17 +123,19 @@
   <section>
     <details>
       <summary>Settings</summary>
-      <div class="row"><span>shared_sd</span><input type="number" id="shared_sd" step="0.01" min="0" value="0.10"></div>
-      <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></div>
-      <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></div>
-      <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></div>
-      <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="128"></div>
+      <div class="row" style="color: var(--muted)">scales in log-odds</div>
+      <div class="row"><span>shared_sd</span><input type="number" id="shared_sd" step="0.05" min="0" value="0.40"></div>
+      <div class="row"><span>node_sd</span><input type="number" id="node_sd" step="0.05" min="0.001" value="0.40"></div>
+      <div class="row"><span>logit_gap_scale</span><input type="number" id="logit_gap_scale" step="0.05" min="0" value="0.40"></div>
+      <div class="row"><span>gap_sd</span><input type="number" id="gap_sd" step="0.05" min="0.001" value="0.80"></div>
+      <div class="row"><span>world_sd</span><input type="number" id="world_sd" step="0.05" min="0" value="0.50"></div>
+      <div class="row"><span>grid bins</span><input type="number" id="bins" step="32" min="2" value="256"></div>
     </details>
   </section>
 </aside>
 <script>
 const DEFAULT_LOGIT = 1.0;
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'world_sd', 'bins'];
 const $ = id => document.getElementById(id);
 const fmt = (x, d = 3) => x.toFixed(d);
 const isValue = x => Number.isFinite(x) && x >= 0 && x <= 1;
@@ -144,7 +146,7 @@ const parentState = n => nodes[n.parent]?.action ? nodes[n.parent].parent : n.pa
 
 // State cards carry observations, action cards carry policy logits.
 let nodes = {}, nextId = 0, selected = null;
-let estimates = {}, previous = {}, seq = 0, posteriorCurrent = false;
+let estimates = {}, previous = {}, seq = 0, posteriorCurrent = false, logOdds = [];
 const undoStack = [];
 
 const snapshot = () => undoStack.push(JSON.stringify({nodes, nextId, selected}));
@@ -196,6 +198,7 @@ async function infer() {
     posteriorCurrent = true;
     previous = estimates;
     estimates = Object.fromEntries(order.map((id, i) => [id, body.estimates[i]]));
+    logOdds = body.log_odds;
     order.forEach((id, i) => nodes[id].children.forEach((a, j) => { estimates[a] = body.actions[i][j]; }));
     setStatus(`${fmt(body.seconds, 2)} s`, '');
   } else setStatus(body.error, 'bad');
@@ -280,21 +283,28 @@ function renderPosterior() {
   $('posterior').hidden = !e?.mass?.length;
   if ($('posterior').hidden) return;
   const x = 10, width = 260, top = 20, base = 86;
-  const binWidth = width / e.mass.length;
   const peak = Math.max(...e.mass);
-  const bars = e.mass.map((mass, i) => {
+  // The grid is even in log-odds: draw the bins holding mass, with a margin, and label ticks in win probability.
+  const held = e.mass.flatMap((mass, i) => mass >= peak / 1000 ? [i] : []);
+  const pad = Math.max(4, Math.round((held.at(-1) - held[0]) / 4));
+  const first = Math.max(0, held[0] - pad), last = Math.min(e.mass.length - 1, held.at(-1) + pad);
+  const lo = logOdds[first], hi = logOdds[last] + (logOdds[1] - logOdds[0]);
+  const at = p => x + (Math.log(p / (1 - p)) - lo) / (hi - lo) * width;
+  const binWidth = width / (last - first + 1);
+  const bars = e.mass.slice(first, last + 1).map((mass, i) => {
     const h = (base - top) * mass / peak;
     return `M${x + i * binWidth},${base}v${-h}h${binWidth}v${h}z`;
   }).join('');
-  const mean = x + e.mean * width;
+  let previous = -Infinity;
+  const ticks = [1e-4, .001, .01, .05, .1, .25, .5, .75, .9, .95, .99, .999, .9999]
+    .filter(p => at(p) >= x && at(p) <= x + width && at(p) - previous >= 30 && (previous = at(p)))
+    .map(p => `<text x="${at(p)}" y="101" text-anchor="middle">${p}</text>`).join('');
   const plot = $('posterior-plot');
-  plot.setAttribute('aria-label', `Posterior value from 0 to 1, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
+  plot.setAttribute('aria-label', `Posterior win probability on a log-odds axis, mean ${fmt(e.mean)}, standard deviation ${fmt(e.sd)}`);
   plot.innerHTML = `<path class="bins" d="${bars}"/><path class="axis" d="M${x},${base}h${width}"/>`
-    + `<path class="mean" d="M${mean},${top}V${base}"/>`
+    + `<path class="mean" d="M${at(e.mean)},${top}V${base}"/>`
     + `<text x="${x}" y="12">Peak ${fmt(100 * peak, 1)}% per bin</text>`
-    + `<text x="${x + width}" y="12" text-anchor="end">μ ${fmt(e.mean)} · σ ${fmt(e.sd)}</text>`
-    + `<text x="${x}" y="101">0</text><text x="${x + width / 2}" y="101" text-anchor="middle">0.5</text>`
-    + `<text x="${x + width}" y="101" text-anchor="end">1</text>`;
+    + `<text x="${x + width}" y="12" text-anchor="end">μ ${fmt(e.mean)} · σ ${fmt(e.sd)}</text>` + ticks;
 }
 
 function renderPanel() {

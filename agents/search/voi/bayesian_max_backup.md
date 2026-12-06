@@ -2,15 +2,26 @@
 
 Ordinary max backup takes the largest child estimate. Here we apply max
 to the unknown true values instead, and use the noisy NN evaluations at
-the parent and both children as evidence about those values. We start with
-two deterministic moves and allow the evaluator's errors to be shared
-across the subtree.
+the parent and its children as evidence about those values. The
+evaluator's errors can be shared across the tree.
 
 The goal here is to estimate node values and quantify our uncertainty
 about them. Using that uncertainty to decide where to search next is a
 separate step.
 
 See [Search Tree](serach_tree.md) for terminology and notation.
+
+## Why log-odds
+Win probabilities live in `[0, 1]`. Gaussian noise on that scale has to be
+cut off at the ends, and a uniform prior on it pulls every evaluation
+toward 0.5: a single `v = 0.999` came back as `0.887`. So we model
+everything in log-odds:
+```
+theta = logit(x)
+```
+Nothing is cut off, and the same error means the same thing at 0.5 and
+at 0.999. We only go back to win probability for the reported mean and
+SD, and for averaging over worlds, which is linear in win probability.
 
 ## Two deterministic moves
 Let's take the case where we have this tree:
@@ -19,62 +30,68 @@ S_0 : V_0
  a_1 -> S_1 : V_1
  a_2 -> S_2: V_2
 
-x_n = unknown true win probability at state s_n.
+x_n = unknown true win probability at state s_n,  theta_n = logit(x_n).
 v_n = observed NN evaluation at state s_n.
 ```
 
-All nodes are deterministic so our goal is max backup:
-`x_0 = max(x_1, x_2)`
+All nodes are deterministic so our goal is max backup. Log-odds keep
+order, so:
+`theta_0 = max(theta_1, theta_2)`
 
 Observation equations:
 ```
-v_0 = max(x_1, x_2) + \epsilon_0
-v_1 = x_1 + \epsilon_1
-v_2 = x_2 + \epsilon_2
+logit(v_0) = theta_0 + b + n_0
+logit(v_1) = theta_1 + b + n_1
+logit(v_2) = theta_2 + b + n_2
 ```
-Where `\epsilon_i` is the unknown evaluator error of `V(s_n)`.
+where `b` is an error shared by every evaluation in the tree and `n_i`
+is the residual local node error. Both are zero-mean Gaussian, with SDs
+`sigma_b` (`shared_sd`) and `sigma_n` (`node_sd`).
 
-Lets assume that our estimator gives the same bias for nodes of the sub-tree. So we can express error as:
-```
-e_i = b + n_i
-```
-where `b` is a shared loca-tree error and `n_i` is the residual local node error.
+### Priors
 
-Given this assumption we can provide a better estimate for each value as:
+The root's prior is flat in log-odds. The winning child equals its parent.
+Each losing child sits a gap `d >= 0` below it:
+```
+theta_loser = theta_parent - d
+d ~ Gaussian(centre = logit_gap_scale * (l_winner - l_loser), sd = gap_sd), cut at 0
+```
+where `l` are the parent's policy logits. The gap's range does not depend
+on the parent, so the prior looks the same at every height.
 
-```
-v_0 = max(x_1, x_2) + b + n_0
-v_1 = x_1 + b + n_1
-v_2 = x_2 + b + n_2
-```
-We have unknowns `x_1, x_2 and b`.
+### The invariant
 
-```
-n_i = v_i - x_i - b
-```
+Every piece above is unchanged by a shift in log-odds. So shifting every
+evaluation by `c` shifts every posterior by exactly `c`. In particular a
+lone evaluation, or any number of identical ones along a forced chain,
+has posterior median exactly `v`. There is no pull toward 0.5.
 
-Let `D = (v_0, v_1, v_2)`. The `n_i` are iid, so they have the same density `f`.
-```
-p(x_1, x_2, b | D) ∝ p(x_1, x_2, b) f(n_0) f(n_1) f(n_2)
-```
+The flat prior is improper, so the root must be evaluated.
 
-For point estimates, use the posterior means:
+## Chance moves
+A chance action's outcomes are worlds we sampled, not all the worlds there
+are. Each world is a draw around the action's location `lambda`:
 ```
-xhat_1 = E[x_1 | D]
-xhat_2 = E[x_2 | D]
-xhat_0 = E[max(x_1, x_2) | D]
+theta_world = lambda + w,   w ~ Gaussian(0, world_sd)
 ```
+The action's value is the mean win probability over worlds:
+```
+x_action = E_w[expit(lambda + w)]
+```
+This is increasing in `lambda`, so the action takes part in its parent's
+max like any other. One world leaves the action uncertain by `world_sd`,
+and more worlds narrow it.
 
 ### Parameters required
 
 We need to estimate:
-`\sigma_b` - the standard deviation of the shared subtree error
+`\sigma_b` - the standard deviation of the shared error
 `\sigma_n` - the standard deviation of the node-specific error
 
-To estimate this take many subtrees
+To estimate these take many subtrees
 ```
-e_1 = v_1 - x^~_1
-e_2 = v_2 - x^~_2
+e_1 = logit(v_1) - logit(x^~_1)
+e_2 = logit(v_2) - logit(x^~_2)
 ```
 Where `x^~_i` is an estimate of `x_i` from max backup over a large search tree.
 Then
@@ -83,15 +100,9 @@ Then
 \sigma_n**2 = Var(e_1 - e_2)/2
 ```
 `sigma_b` is how the errors move together.
-`sigma_n` is the erros differ from each other.
+`sigma_n` is how the errors differ from each other.
 
-### distributions
-
-We assume `x_1` and `x_2` are iid draws from `Uniform(0, 1)`.
-There is one shared error `b` per subtree. It is zero-mean Gaussian
-with standard deviation `sigma_b`, independent of `x_1` and `x_2`.
-The node errors `n_i` are iid zero-mean Gaussian with standard deviation
-`sigma_n`, independent of `b` and of the child values.
+`world_sd` is the spread of sibling worlds' values, in log-odds.
 
 **Example:**
 We draw the estimates:
@@ -100,55 +111,23 @@ v_0 = 0.60
 v_1 = 0.59
 v_2 = 0.90
 ```
-And have already assumed:
+with equal policy logits, and assume:
 ```
-\sigma_b = 0.10
-\sigma_n = 0.1
-```
-
-For a given pair `(x_1, x_2)`, the three errors before accounting for `b` are:
-```
-r_0 = v_0 - max(x_1, x_2) = 0.6 - max(x_1, x_2)
-r_1 = v_1 - x_1 = 0.59 - x_1
-r_2 = v_2 - x_2 = 0.90 - x_2
+\sigma_b = 0.40,  \sigma_n = 0.40,  gap_sd = 0.80
 ```
 
-For a given `b`, the node-specific errors are `n_i = r_i - b`.
-Multiply the Gaussian density for `b` by the three Gaussian node-error
-densities. Dropping factors that are constant across child pairs, the
-weight for `(x_1, x_2, b)` is:
+For a given `(theta_0, theta_1, theta_2, b)` the weight is the prior times
+the three Gaussian node-error densities:
 ```
-exp(-b^2 / (2*sigma_b^2)
-    - ((r_0-b)^2 + (r_1-b)^2 + (r_2-b)^2) / (2*sigma_n^2))
+prior(theta_1, theta_2 | theta_0) * exp(-b^2 / (2*sigma_b^2)
+    - sum_i (logit(v_i) - theta_i - b)^2 / (2*sigma_n^2))
 ```
-
-To integrate over `b`, expand the exponent and complete the square:
+Sum it over an even log-odds grid for each `theta` and for `b`, then report
+the mean and SD of `x = expit(theta)`:
 ```
-S = r_0 + r_1 + r_2
-Q = r_0^2 + r_1^2 + r_2^2
-A = 1/sigma_b^2 + 3/sigma_n^2
-B = S/sigma_n^2
-
-exponent = -Q/(2*sigma_n^2) - A*b^2/2 + B*b
-         = -A*(b - B/A)^2/2 - Q/(2*sigma_n^2) + B^2/(2*A)
+xhat_0 ≈ 0.763
+xhat_1 ≈ 0.620
+xhat_2 ≈ 0.762
 ```
-The first term integrates to the same factor for every child pair:
-```
-integral over b of exp(-A*(b - B/A)^2/2) = sqrt(2*pi/A)
-```
-That factor cancels in normalization, leaving the pair weight:
-```
-w(x_1, x_2) = exp(-Q/(2*sigma_n^2) + B^2/(2*A))
-```
-
-The prior is uniform over the unit square, so normalize by dividing by
-the total weight there. In the equations below, every double integral
-is over `0 <= x_1 <= 1` and `0 <= x_2 <= 1`:
-```
-Z = integral integral w(x_1, x_2) dx_1 dx_2
-p(x_1, x_2 | D) = w(x_1, x_2) / Z
-
-xhat_0 = (integral integral max(x_1, x_2) * w dx_1 dx_2) / Z ≈ 0.748
-xhat_1 = (integral integral x_1 * w dx_1 dx_2) / Z          ≈ 0.579
-xhat_2 = (integral integral x_2 * w dx_1 dx_2) / Z          ≈ 0.746
-```
+The parent follows its best child up from `0.60`. The worse child is lifted
+a little, because the gap prior ties it to its parent.
