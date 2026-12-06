@@ -1,7 +1,7 @@
 # Bayesian tree explorer
 
 Build a tree of states, actions, and chance particles and inspect the Bayesian grid backup posterior.
-Inference runs in the browser via Pyodide + NumPy directly from `agents/search/voi/bayesian_*.py` and `infer.py` (no backend).
+Inference runs in the browser via Pyodide + NumPy directly from `agents/search/bayesian_tree/bayesian_*.py` and `infer.py` (no backend).
 
 Rebuild and serve from the repo root (bundles `build/voi-wasm/pyodide` if present, otherwise uses the Pyodide CDN):
 

@@ -1,5 +1,7 @@
-# Value of Information Search
-**Goal:** Develop a statistically valid search algorithm with search depth determined by the existing search tree.
+# Bayesian Tree Search
+
+Bayesian backups estimate node values and uncertainty from noisy evaluations.
+How to use those estimates to decide where to search next is a separate question.
 
 ## Bayesian backups
 

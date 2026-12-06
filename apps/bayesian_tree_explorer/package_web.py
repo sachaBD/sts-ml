@@ -13,9 +13,9 @@ APP = Path(__file__).resolve().parent
 RUNTIME_MARKER = '<!-- browser runtime -->'
 DEFAULT_PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.29.3/full/'
 PYTHON_SOURCES = (
-    'agents/search/voi/bayesian_max_backup.py',
-    'agents/search/voi/bayesian_world_backup.py',
-    'agents/search/voi/bayesian_grid.py',
+    'agents/search/bayesian_tree/bayesian_max_backup.py',
+    'agents/search/bayesian_tree/bayesian_world_backup.py',
+    'agents/search/bayesian_tree/bayesian_grid.py',
     'apps/bayesian_tree_explorer/infer.py',
 )
 
