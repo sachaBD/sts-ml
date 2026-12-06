@@ -118,6 +118,8 @@
   <label>node_sd <input type="number" id="node_sd" step="0.01" min="0.001" value="0.10"></label>
   <label>logit_gap_scale <input type="number" id="logit_gap_scale" step="0.01" min="0" value="0.10"></label>
   <label>gap_sd <input type="number" id="gap_sd" step="0.01" min="0.001" value="0.20"></label>
+  <label title="Correlation between a state's shared error and each of its sampled worlds' (1 = one error for the whole tree)">chance_correlation <input type="number" id="chance_correlation" step="0.05" min="0" max="1" value="1.00"></label>
+  <label title="Correlation between a state's shared error and its deterministic successor's (1 = no drift)">deterministic_correlation <input type="number" id="deterministic_correlation" step="0.05" min="0" max="1" value="1.00"></label>
   <label>grid bins <input type="number" id="bins" step="32" min="2" value="128"></label>
   <span class="help" title="Click a card to see its state and legal moves. ▶ plays a move: the simulator steps it and the network values the new state. Playing it again (▶ or + world) uses the next world: another draw of the hidden cards and rolls, each its own card. Bars: ▼ the network's value v, the tick and band the backup's μ ± sd.">how to (hover)</span>
 </div>
@@ -136,7 +138,7 @@
 </dialog>
 <script>
 'use strict';
-const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'bins'];
+const SETTINGS = ['shared_sd', 'node_sd', 'logit_gap_scale', 'gap_sd', 'chance_correlation', 'deterministic_correlation', 'bins'];
 const $ = id => document.getElementById(id);
 const pretty = name => String(name).toLowerCase().split('_').map(w => w && w[0].toUpperCase() + w.slice(1)).join(' ');
 const fmt = (x, d = 2) => x == null ? '—' : x.toFixed(d).replace(/^0\./, '.');
