@@ -11,7 +11,7 @@ from .start_url import from_query, to_query
 
 
 def varied(rng, row):
-    s = row['start']
+    s = row['state']
     s = edit(s, 'reseed', seed=rng.getrandbits(64))
     s['misc_rng']['counter'] = rng.choice([0, 66])
     s = edit(s, 'set_field', field='encounter', value=rng.randrange(1, len(ENCOUNTERS)))
@@ -23,9 +23,9 @@ def varied(rng, row):
     s = edit(s, 'set_potion_capacity', capacity=rng.randrange(6))
     for slot in range(s['potion_capacity']):
         s = edit(s, 'set_potion', slot=slot, id=rng.randrange(1, len(POTIONS)))
-    for index in rng.sample(range(len(s['deck'])), min(len(s['deck']), rng.randrange(4))):
+    for index in rng.sample(range(len(s['draw'])), min(len(s['draw']), rng.randrange(4))):
         s = edit(s, 'set_bottled', index=index, bottled=True)
-    return dict(row, fight_id=f'x:{rng.random()}&y=1', start=s)
+    return dict(row, fight_id=f'x:{rng.random()}&y=1', state=s)
 
 
 class Lossless(unittest.TestCase):
@@ -33,7 +33,7 @@ class Lossless(unittest.TestCase):
         rng, doc = random.Random(0), Document()
         for _ in range(300):
             row = varied(rng, doc.starter())
-            self.assertEqual(problems(row['start']), [])
+            self.assertEqual(problems(row['state']), [])
             self.assertEqual(from_query(to_query(row), varied(rng, doc.starter())), row)
 
 
